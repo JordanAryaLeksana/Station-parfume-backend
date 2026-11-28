@@ -140,6 +140,25 @@ func applyRenames(tx *gorm.DB, rows []RenameRow, rep *CatalogReport) error {
 			if err := tx.Model(&repository.Variant{}).Where("scent_id = ? AND code LIKE ?", s.ID, r.From+"-%").Update("code", suffix).Error; err != nil {
 				return fail(err)
 			}
+		case RenameVariant:
+			var v repository.Variant
+			found, err := findOne(tx, &v, "code = ? AND scent_id IS NULL", r.From)
+			if err != nil {
+				return err
+			}
+			if !found {
+				continue
+			}
+			var n int64
+			if err := tx.Model(&repository.Variant{}).Where("code = ? AND id <> ?", r.To, v.ID).Count(&n).Error; err != nil {
+				return err
+			}
+			if n > 0 {
+				return fail(fmt.Errorf("varian %q tidak bisa jadi %q: code baru sudah dipakai varian lain", r.From, r.To))
+			}
+			if err := tx.Model(&v).Update("code", r.To).Error; err != nil {
+				return fail(err)
+			}
 		}
 		rep.Renamed++
 	}
@@ -491,11 +510,12 @@ func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, rep *
 		}
 
 		var v repository.Variant
+		code := repository.VariantCode(r.ProductCode, "", 0, "", Slugify(r.Label))
 		q := tx.Where("product_id = ? AND scent_id IS NULL", pid)
 		if r.Label == "" {
 			q = q.Where("label IS NULL")
 		} else {
-			q = q.Where("lower(label) = lower(?)", r.Label)
+			q = q.Where("(lower(label) = lower(?) OR code = ?)", r.Label, code)
 		}
 		err := q.First(&v).Error
 		switch {
@@ -505,8 +525,7 @@ func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, rep *
 			}
 			rep.Variants.Updated++
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			v = repository.Variant{ProductID: pid, Label: strPtr(r.Label), SortOrder: i,
-				Code: repository.VariantCode(r.ProductCode, "", 0, "", Slugify(r.Label))}
+			v = repository.Variant{ProductID: pid, Label: strPtr(r.Label), SortOrder: i, Code: code}
 			if err := tx.Create(&v).Error; err != nil {
 				return fmt.Errorf("produk_umum.csv baris %d: %w", r.Line, err)
 			}
