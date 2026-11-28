@@ -357,6 +357,7 @@ const RenameFile = "internal/ganti-nama.csv"
 const (
 	RenameProduct = "produk"
 	RenameScent   = "wangian"
+	RenameVariant = "varian"
 )
 
 type RenameRow struct {
@@ -378,8 +379,8 @@ func LoadRenames(r io.Reader) ([]RenameRow, error) {
 		fail := func(format string, a ...any) error {
 			return fmt.Errorf("%s baris %d: %s", RenameFile, x.Line, fmt.Sprintf(format, a...))
 		}
-		if x.Kind != RenameProduct && x.Kind != RenameScent {
-			return nil, fail("jenis %q harus %s atau %s", m["jenis"], RenameProduct, RenameScent)
+		if x.Kind != RenameProduct && x.Kind != RenameScent && x.Kind != RenameVariant {
+			return nil, fail("jenis %q harus %s, %s, atau %s", m["jenis"], RenameProduct, RenameScent, RenameVariant)
 		}
 		if !codeRe.MatchString(x.From) || !codeRe.MatchString(x.To) || x.From == x.To {
 			return nil, fail("code_lama/code_baru tidak valid atau sama (%q → %q)", x.From, x.To)
@@ -404,6 +405,9 @@ func CheckRenames(renames []RenameRow, scents []ScentRow, general []GeneralRow) 
 	}
 	for _, g := range general {
 		present[RenameProduct+g.ProductCode] = true
+		if g.Label != "" {
+			present[RenameVariant+repository.VariantCode(g.ProductCode, "", 0, "", Slugify(g.Label))] = true
+		}
 	}
 	for i, x := range renames {
 		ok := present[x.Kind+x.To]

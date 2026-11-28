@@ -11,6 +11,7 @@ import (
 	"backend/migrations"
 	"backend/src/config"
 	"backend/src/config/seeders"
+	"backend/src/repository"
 )
 
 func scentRow(t *testing.T, data seeders.CatalogData, code string) *seeders.ScentRow {
@@ -101,6 +102,15 @@ func TestRenameInPlace(t *testing.T) {
 	vid := scalar[uint](t, "select id from variants where code = 'lavender-30-murni'")
 	gvid := scalar[uint](t, "select id from variants where code = 'botol-spray'")
 	nVariants := scalar[int](t, "select count(*) from variants")
+	base := seedData(t)
+	li := slices.IndexFunc(base.General, func(g seeders.GeneralRow) bool { return g.Label != "" && g.ProductCode != "botol-spray" })
+	if li < 0 {
+		t.Fatal("produk_umum.csv tanpa produk berlabel")
+	}
+	lg := base.General[li]
+	oldLabelCode := repository.VariantCode(lg.ProductCode, "", 0, "", seeders.Slugify(lg.Label))
+	newLabelCode := lg.ProductCode + "-uji-label"
+	lvid := scalar[uint](t, "select id from variants where code = ?", oldLabelCode)
 	check(t, "isi tas sebelum ganti nama", call(t, "POST", "/api/v1/cart/items", buyer, map[string]any{"variant_id": vid, "quantity": 2}).Status == 200)
 
 	renamed := func() seeders.CatalogData {
@@ -112,10 +122,12 @@ func TestRenameInPlace(t *testing.T) {
 				data.General[i].ProductCode, data.General[i].ProductName = "uji-botol", "Uji Botol"
 			}
 		}
+		data.General[li].Label = "Uji Label"
 		data.Renames = []seeders.RenameRow{
 			{Line: 2, Kind: seeders.RenameProduct, From: "lavender", To: "uji-ganti"},
 			{Line: 3, Kind: seeders.RenameScent, From: "lavender", To: "uji-ganti"},
 			{Line: 4, Kind: seeders.RenameProduct, From: "botol-spray", To: "uji-botol"},
+			{Line: 5, Kind: seeders.RenameVariant, From: oldLabelCode, To: newLabelCode},
 		}
 		if err := seeders.CheckRenames(data.Renames, data.Scents, data.General); err != nil {
 			t.Fatal(err)
@@ -127,11 +139,13 @@ func TestRenameInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(t, "3 ganti nama, tanpa produk/varian baru, tanpa arsip", rep.Renamed == 3 && rep.Products.Created == 0 &&
+	check(t, "4 ganti nama, tanpa produk/varian baru, tanpa arsip", rep.Renamed == 4 && rep.Products.Created == 0 &&
 		rep.Variants.Created == 0 && rep.Archived == 0, fmt.Sprintf("%+v", rep))
 	check(t, "ID produk tetap, code/slug/nama baru", scalar[string](t, "select code || '|' || slug || '|' || name from products where id = ?", pid) == "uji-ganti|uji-ganti|Uji Ganti")
 	check(t, "ID varian tetap, code varian ikut diganti", scalar[string](t, "select code from variants where id = ?", vid) == "uji-ganti-30-murni")
 	check(t, "varian produk umum ikut diganti", scalar[string](t, "select code from variants where id = ?", gvid) == "uji-botol")
+	check(t, "ID varian berlabel tetap, code + label baru", scalar[string](t, "select code || '|' || label from variants where id = ?", lvid) == newLabelCode+"|Uji Label")
+	check(t, "label lama tidak tersisa", scalar[int](t, "select count(*) from variants v join products p on p.id = v.product_id where p.code = ? and lower(v.label) = lower(?)", lg.ProductCode, lg.Label) == 0)
 	check(t, "jumlah varian tidak bertambah", scalar[int](t, "select count(*) from variants") == nVariants)
 	r := call(t, "GET", "/api/v1/products/uji-ganti", "", nil)
 	check(t, "alamat baru jalan dengan ID yang sama", r.Status == 200 && num(r.Data()["id"]) == float64(pid), r.Status)

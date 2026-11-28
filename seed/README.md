@@ -120,12 +120,13 @@ Mengganti `group_code`/`code` tanpa membuat produk baru: ID produk (nomor atelie
 
 | Kolom | Isi |
 |---|---|
-| `jenis` | `produk` (products.code + slug, juga kode varian produk umum) atau `wangian` (scents.code + kode varian parfum) |
+| `jenis` | `produk` (products.code + slug, juga kode varian produk umum), `wangian` (scents.code + kode varian parfum), atau `varian` (kode satu varian produk umum, `<product_code>-<slug label>`, saat labelnya diganti) |
 | `code_lama`, `code_baru` | code sebelum dan sesudah |
 
 - Dijalankan di awal seed, dalam transaksi yang sama, berurutan dari atas.
 - `code_lama` yang tidak ada lagi di database dilewati, jadi file ini boleh menumpuk dan aman dijalankan berulang (juga di database baru).
-- `code_baru` harus ada di CSV katalog (atau jadi `code_lama` di baris berikutnya). Kalau `code_baru` sudah dipakai produk/wangian lain, seed gagal dan semuanya di-rollback.
+- `code_baru` harus ada di CSV katalog (atau jadi `code_lama` di baris berikutnya). Kalau `code_baru` sudah dipakai produk/wangian/varian lain, seed gagal dan semuanya di-rollback.
+- Label varian produk umum yang diganti di `produk_umum.csv` tanpa baris `varian` di sini menjadi varian baru, dan varian berlabel lama tetap aktif.
 
 ## Konverter XLSX pemilik (`scripts/tanpa-merek/konversi.py`)
 

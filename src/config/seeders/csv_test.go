@@ -258,15 +258,15 @@ func TestLoadScentsAudienceOccasions(t *testing.T) {
 }
 
 func TestRenames(t *testing.T) {
-	rows, err := LoadRenames(strings.NewReader("# internal\njenis,code_lama,code_baru\nproduk,lama,baru\nwangian,lama,baru\nproduk,baru,akhir\n"))
+	rows, err := LoadRenames(strings.NewReader("# internal\njenis,code_lama,code_baru\nproduk,lama,baru\nwangian,lama,baru\nproduk,baru,akhir\nvarian,botol-lama,botol-baru\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 3 || rows[0].Kind != RenameProduct || rows[1].Kind != RenameScent {
+	if len(rows) != 4 || rows[0].Kind != RenameProduct || rows[1].Kind != RenameScent || rows[3].Kind != RenameVariant {
 		t.Fatalf("parse salah: %+v", rows)
 	}
 	for name, body := range map[string]string{
-		"jenis salah":      "varian,a,b\n",
+		"jenis salah":      "foto,a,b\n",
 		"code sama":        "produk,a,a\n",
 		"code tidak valid": "produk,A B,b\n",
 		"lama dobel":       "produk,a,b\nproduk,a,c\n",
@@ -278,7 +278,7 @@ func TestRenames(t *testing.T) {
 	}
 
 	scents := []ScentRow{{GroupCode: "akhir", Code: "baru"}}
-	if err := CheckRenames(rows, scents, nil); err != nil {
+	if err := CheckRenames(rows[:3], scents, nil); err != nil {
 		t.Fatalf("rantai lama → baru → akhir harus lolos: %v", err)
 	}
 	if err := CheckRenames(rows[:1], []ScentRow{{GroupCode: "lain", Code: "lain"}}, nil); err == nil {
@@ -286,6 +286,13 @@ func TestRenames(t *testing.T) {
 	}
 	if err := CheckRenames([]RenameRow{{Line: 2, Kind: RenameProduct, From: "x", To: "botol"}}, nil, []GeneralRow{{ProductCode: "botol"}}); err != nil {
 		t.Fatalf("ganti nama produk umum harus lolos: %v", err)
+	}
+	label := []GeneralRow{{ProductCode: "botol", Label: "Baru"}}
+	if err := CheckRenames(rows[3:], nil, label); err != nil {
+		t.Fatalf("ganti label varian produk umum harus lolos: %v", err)
+	}
+	if err := CheckRenames(rows[3:], nil, []GeneralRow{{ProductCode: "botol", Label: "Lain"}}); err == nil {
+		t.Fatal("kode varian baru yang tidak ada di produk_umum.csv harus error")
 	}
 }
 
