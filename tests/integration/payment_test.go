@@ -34,7 +34,8 @@ func TestPaymentsAndRoles(t *testing.T) {
 	bs := scalar[uint](t, "select v.id from variants v join products p on p.id = v.product_id where p.code = 'botol-spray' order by v.id limit 1")
 	call(t, "POST", "/api/v1/admin/inventory/adjustments", owner, map[string]any{"adjustments": []map[string]any{{"variant_id": bs, "mode": "set", "quantity": 5}}})
 	stock := func(col string) int { return scalar[int](t, "select "+col+" from variants where id = ?", bs) }
-	addr := map[string]any{"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": "Jawa Barat", "city": "Karawang",
+	addr := map[string]any{"delivery_method": "courier", "courier": "jnt", "cod_terms_accepted": true,
+		"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": "Jawa Barat", "city": "Karawang",
 		"district": "Telukjambe", "postal_code": "41361", "address": "Jl. Contoh 1"}
 	checkout := func(items map[uint]int) uint {
 		t.Helper()
@@ -187,25 +188,23 @@ func TestPaymentsAndRoles(t *testing.T) {
 	paymentservices.Configure(fake, paymentSettings)
 	check(t, "pembayaran belum dikonfigurasi → bayar & notifikasi 503", r.Status == 503 && rw.Status == 503, r.Status, rw.Status)
 
-	// ---------------- PUT /orders/:id/status oleh staf
+	// ---------------- aksi staf: batalkan & catat dana kembali
 	call(t, "POST", "/api/v1/users", owner, map[string]any{"name": "Gudang", "email": "gudang@test.local", "password": buyerPassword, "role": "warehouse"})
 	gudang, _ := login(t, "/api/v1/auth/login/admin", "gudang@test.local", buyerPassword)
 	o7 := checkout(map[uint]int{bs: 1})
 	pay(o7)
 	ref7 := ref(o7)
 	fake.choose(ref7, "VIRTUAL_ACCOUNT", "VIRTUAL_ACCOUNT_MANDIRI")
-	setStatus := func(token string, o uint, status string) resp {
-		return call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o), token, map[string]any{"status": status, "reason": "uji"})
+	cancel := func(token string, o uint) resp {
+		return call(t, "POST", fmt.Sprintf("/api/v1/admin/orders/%d/cancel", o), token, map[string]any{"reason": "uji"})
 	}
-	check(t, "staf set PAID manual → 400 (hanya dari DOKU)", setStatus(owner, o7, "PAID").Status == 400 && orderStatus(o7) == "PENDING_PAYMENT")
-	check(t, "staf set EXPIRED manual → 400", setStatus(owner, o7, "EXPIRED").Status == 400)
-	check(t, "warehouse membatalkan → 403", setStatus(gudang, o7, "CANCELLED").Status == 403 && orderStatus(o7) == "PENDING_PAYMENT")
-	r = setStatus(owner, o7, "CANCELLED")
+	check(t, "warehouse membatalkan → 403", cancel(gudang, o7).Status == 403 && orderStatus(o7) == "PENDING_PAYMENT")
+	r = cancel(owner, o7)
 	check(t, "owner membatalkan → order DOKU ikut di-cancel, payment CANCELLED, reserve dilepas",
 		r.Status == 200 && orderStatus(o7) == "CANCELLED" && fake.status(ref7) == "CANCELLED" && payStatus(o7) == "CANCELLED" && stock("reserved") == 0,
 		r.Status, fake.status(ref7), payStatus(o7), stock("reserved"))
-	check(t, "warehouse refund → 403", setStatus(gudang, o1, "REFUNDED").Status == 403)
-	r = setStatus(owner, o1, "REFUNDED")
+	check(t, "warehouse refund → 403", refundAll(t, gudang, o1).Status == 403)
+	r = refundAll(t, owner, o1)
 	check(t, "owner REFUNDED → pembayaran lunas ikut REFUNDED", r.Status == 200 && orderStatus(o1) == "REFUNDED" && payStatus(o1) == "REFUNDED",
 		r.Status, orderStatus(o1), payStatus(o1))
 

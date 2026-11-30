@@ -27,6 +27,7 @@ tags:
 - name: Users
 - name: Admin Katalog
 - name: Admin Stok
+- name: Admin Pesanan
 - name: Umum
 - name: Health
 paths:
@@ -183,6 +184,434 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders:
+    get:
+      tags:
+      - Admin Pesanan
+      summary: Daftar pesanan (staf)
+      operationId: get_api_v1_admin_orders
+      description: '**Peran:** owner, admin, warehouse, cs. Kalau status yang diminta hanya PAID/PROCESSING, urutannya dari yang paling lama dibayar; selain itu yang terbaru dulu. `q` mencari nomor pesanan, nama penerima/pembeli, email, resi, dan nomor HP.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: status
+        in: query
+        required: false
+        description: Satu atau beberapa status dipisah koma, mis. `PAID,PROCESSING`
+        schema:
+          type: string
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: Default 50, maks 100
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderPageEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/counts:
+    get:
+      tags:
+      - Admin Pesanan
+      summary: Jumlah pesanan per status (angka di tab)
+      operationId: get_api_v1_admin_orders_counts
+      description: '**Peran:** owner, admin, warehouse, cs.'
+      security:
+      - bearerAuth: []
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderCountsEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}:
+    get:
+      tags:
+      - Admin Pesanan
+      summary: Detail pesanan untuk staf (pembeli, pembayaran, riwayat, aksi)
+      operationId: get_api_v1_admin_orders_id
+      description: '**Peran:** owner, admin, warehouse, cs.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan (mis. `SP261111A1B2C3D4`)
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/process:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Kemas pesanan, atau tandai siap diambil
+      operationId: post_api_v1_admin_orders_id_process
+      description: 'PAID → PROCESSING. Untuk ambil di toko artinya **siap diambil**. Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin, warehouse.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffNoteRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/ship:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Kirim pesanan (catat kurir dan resi)
+      operationId: post_api_v1_admin_orders_id_ship
+      description: 'PAID/PROCESSING → SHIPPED, atau kirim ulang dari RETURNED. Resi wajib kecuali `kurir_toko`; spasi dibuang dan huruf dibuat kapital, lalu harus 6–40 huruf, angka, atau tanda hubung. Kirim ulang dengan resi yang sama ditolak 400, dan `shipping_payment` kirim ulang default-nya `paid`. Tanpa `shipping_payment`, cara bayar ongkir pesanan tetap. Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin, warehouse.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShipOrderRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/shipping:
+    patch:
+      tags:
+      - Admin Pesanan
+      summary: Betulkan kurir atau resi pesanan yang sudah dikirim
+      operationId: patch_api_v1_admin_orders_id_shipping
+      description: 'Hanya SHIPPED. Kalau kurir dan resi sama dengan yang tersimpan, tidak ada yang berubah dan tidak ada catatan baru. Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin, warehouse.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateShippingRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/return:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Tandai paket kembali ke toko
+      operationId: post_api_v1_admin_orders_id_return
+      description: 'SHIPPED → RETURNED, mis. paket COD ditolak pembeli. Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin, warehouse.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffNoteRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/complete:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Selesaikan pesanan
+      operationId: post_api_v1_admin_orders_id_complete
+      description: 'SHIPPED → COMPLETED (dikirim), atau PROCESSING → COMPLETED (sudah diambil). Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin, warehouse.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffNoteRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/cancel:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Batalkan pesanan yang belum dibayar
+      operationId: post_api_v1_admin_orders_id_cancel
+      description: 'PENDING_PAYMENT → CANCELLED. Stok yang ditahan dilepas dan halaman DOKU Checkout yang masih pending ikut ditutup. Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StaffCancelRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/delivery:
+    patch:
+      tags:
+      - Admin Pesanan
+      summary: Ubah pesanan kirim menjadi ambil di toko
+      operationId: patch_api_v1_admin_orders_id_delivery
+      description: 'Hanya pesanan `courier` yang PAID/PROCESSING. Kurir, resi, dan cara bayar ongkir dikosongkan; alamat tetap tersimpan. Kalau statusnya PROCESSING, pesanan langsung berarti siap diambil. Aksi yang sudah tidak berlaku (layar lama, klik ganda) dijawab 409. **Peran:** owner, admin, warehouse.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeDeliveryRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/refund:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Catat pengembalian dana
+      operationId: post_api_v1_admin_orders_id_refund
+      description: 'Pesanan yang sudah dibayar → REFUNDED. Uangnya dikembalikan manual (transfer); sistem hanya mencatat jumlah, alasan, dan siapa yang mencatat. `amount` 0 sampai total pesanan; untuk paket COD yang ditolak biasanya total dikurangi ongkir pergi-pulang. `restock` default `true` kalau barang belum dikirim atau sudah kembali (PAID, PROCESSING, RETURNED) dan `false` kalau SHIPPED/COMPLETED; stok yang kembali = jumlah yang benar-benar dipotong saat lunas. Pembayaran lunas ikut ditandai REFUNDED. Aksi yang sudah tidak berlaku dijawab 409. **Peran:** owner, admin.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundOrderRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/admin/products:
@@ -1057,7 +1486,7 @@ paths:
       - Pesanan
       summary: Checkout seluruh isi keranjang
       operationId: post_api_v1_orders
-      description: Harga & nama disalin ke order; stok produk umum di-reserve; keranjang dikosongkan. Batas bayar 24 jam.
+      description: Harga & nama disalin ke order; stok produk umum di-reserve; item tas yang disalin dihapus. Batas bayar 24 jam. Ongkir tidak lewat DOKU (COD ke kurir, gratis, atau ambil di toko).
       security:
       - bearerAuth: []
       requestBody:
@@ -1077,6 +1506,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/DefaultError'
     get:
@@ -1201,46 +1632,39 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/DefaultError'
-  /api/v1/orders/{id}/status:
-    put:
+  /api/v1/orders/{id}/pay/check:
+    post:
       tags:
-      - Pesanan
-      summary: Ubah status pesanan (staf)
-      operationId: put_api_v1_orders_id_status
-      description: |-
-        Transisi: PENDING_PAYMENT→CANCELLED, PAID→PROCESSING/REFUNDED, PROCESSING→SHIPPED/REFUNDED, SHIPPED→COMPLETED/REFUNDED. PAID & EXPIRED hanya dari sistem pembayaran. warehouse hanya PROCESSING/SHIPPED/COMPLETED; CANCELLED & REFUNDED hanya owner/admin (lainnya 403). Pembatalan juga menutup halaman DOKU Checkout yang masih pending; REFUNDED menandai pembayaran lunas sebagai REFUNDED (uang dikembalikan manual lewat dashboard DOKU).
-
-        **Peran:** owner, admin, warehouse.
+      - Pembayaran
+      summary: Cek pembayaran langsung ke DOKU
+      operationId: post_api_v1_orders_id_pay_check
+      description: 'Untuk halaman hasil bayar: status halaman Checkout yang masih PENDING dicek ke DOKU saat itu juga (tanpa menunggu notifikasi), lalu pesanan terbaru dikembalikan dalam bentuk yang sama dengan `GET /api/v1/orders/{id}`. Pesanan yang sudah tidak menunggu pembayaran dikembalikan apa adanya tanpa menghubungi DOKU. Hanya pemilik pesanan; maks 20 request per menit per IP. 503 kalau pembayaran belum dikonfigurasi, 502 kalau DOKU tidak bisa dihubungi dan pesanan masih menunggu pembayaran.'
       security:
       - bearerAuth: []
       parameters:
       - name: id
         in: path
         required: true
+        description: ID angka atau nomor pesanan
         schema:
-          type: integer
-          minimum: 1
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateOrderStatusRequest'
+          type: string
       responses:
         '200':
-          description: Berhasil
+          description: Pesanan terbaru
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EmptyEnvelope'
-        '400':
-          $ref: '#/components/responses/BadRequest'
+                $ref: '#/components/schemas/OrderEnvelope'
         '401':
           $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/products:
@@ -1335,6 +1759,25 @@ paths:
                 $ref: '#/components/schemas/ProductDetailEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/shipping/options:
+    get:
+      tags:
+      - Pesanan
+      summary: Daftar provinsi dan pilihan kirim per wilayah
+      operationId: get_api_v1_shipping_options
+      description: |-
+        Frontend menyaring pilihan kirim dari data ini; server mengecek ulang saat checkout.
+        `regions` kosong = semua wilayah. `cities` = kata kunci nama kota (huruf kecil, dicocokkan "mengandung").
+      security: []
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShippingInfoEnvelope'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/sizes:
@@ -2080,33 +2523,49 @@ components:
     CheckoutRequest:
       type: object
       properties:
+        delivery_method:
+          type: string
+          enum:
+          - courier
+          - pickup
+          description: courier = dikirim ke alamat; pickup = ambil di toko (alamat tidak perlu)
+        courier:
+          type: string
+          description: Wajib untuk courier. Kode dari GET /shipping/options (wahana, jnt, jne, kurir_toko); harus melayani provinsi/kota tujuan
         recipient_name:
           type: string
         recipient_phone:
           type: string
+          description: Nomor WhatsApp penerima. Disimpan dalam bentuk 08…
         province:
           type: string
+          description: Wajib untuk courier. Salah satu nama provinsi dari GET /shipping/options
         city:
           type: string
+          description: Wajib untuk courier
         district:
           type: string
-          description: Kecamatan
+          description: Kecamatan. Wajib untuk courier
         postal_code:
           type: string
+          description: Wajib untuk courier, 5 angka
         address:
           type: string
-          description: Jalan, nomor rumah, patokan
+          description: Wajib untuk courier. Jalan, nomor rumah, patokan
         buyer_note:
           type: string
           description: Pesan untuk penjual
+        cod_terms_accepted:
+          type: boolean
+          description: Wajib true kalau kurir yang dipilih memakai ongkir COD (J&T/JNE)
+        expected_total:
+          type: integer
+          format: int64
+          description: Total yang dilihat pembeli. Kalau beda dengan total sekarang → 409, isi tas tetap
       required:
+      - delivery_method
       - recipient_name
       - recipient_phone
-      - province
-      - city
-      - district
-      - postal_code
-      - address
     CreatedCount:
       type: object
       properties:
@@ -2335,7 +2794,98 @@ components:
     NullData:
       nullable: true
       description: Selalu null untuk endpoint ini.
-    Order:
+    AdminBuyer:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+        phone:
+          type: string
+      required:
+      - id
+      - name
+      - email
+      additionalProperties: false
+    AdminPayment:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        reference_id:
+          type: string
+        status:
+          type: string
+          enum:
+          - PENDING
+          - PAID
+          - EXPIRED
+          - CANCELLED
+          - FAILED
+          - REFUNDED
+        amount:
+          type: integer
+          format: int64
+        payment_method:
+          type: string
+        payment_channel:
+          type: string
+        failure_reason:
+          type: string
+          description: Mis. pembayaran ganda yang perlu dikembalikan manual
+        paid_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - reference_id
+      - status
+      - amount
+      - created_at
+      additionalProperties: false
+    OrderEvent:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        order_id:
+          type: integer
+          format: int64
+        action:
+          type: string
+          description: created, paid, late_paid, processed, shipped, shipping_updated, delivery_changed, returned, completed, cancelled, expired, refunded, duplicate_payment
+        status_from:
+          type: string
+        status_to:
+          type: string
+        actor_user_id:
+          type: integer
+          format: int64
+          description: Kosong = sistem / DOKU
+        note:
+          type: string
+        data:
+          type: object
+          additionalProperties: true
+        created_at:
+          type: string
+          format: date-time
+      required:
+      - id
+      - order_id
+      - action
+      - created_at
+      additionalProperties: false
+    AdminOrder:
       type: object
       properties:
         id:
@@ -2354,6 +2904,7 @@ components:
           - PAID
           - PROCESSING
           - SHIPPED
+          - RETURNED
           - COMPLETED
           - CANCELLED
           - EXPIRED
@@ -2364,12 +2915,35 @@ components:
         shipping_fee:
           type: integer
           format: int64
-          description: Ongkir ditanggung toko → 0
+          description: Ongkir tidak ditagih lewat DOKU → 0 (dibayar ke kurir saat tiba, gratis, atau ambil di toko)
         total:
           type: integer
           format: int64
         total_quantity:
           type: integer
+        delivery_method:
+          type: string
+          enum:
+          - courier
+          - pickup
+          description: courier = dikirim ke alamat; pickup = ambil di toko
+        courier:
+          type: string
+          description: Kode kurir (wahana, jnt, jne, kurir_toko); dipilih saat checkout, bisa diganti staf saat mengirim
+        shipping_payment:
+          type: string
+          enum:
+          - cod
+          - free
+          - paid
+          description: cod = ongkir dibayar ke kurir saat paket tiba; free = ditanggung toko; paid = ongkir kirim ulang sudah dibayar lewat WhatsApp
+        cod_agreed_at:
+          type: string
+          format: date-time
+          description: Waktu pembeli menyetujui ongkir COD
+        tracking_number:
+          type: string
+          description: Nomor resi
         recipient_name:
           type: string
         recipient_phone:
@@ -2389,7 +2963,13 @@ components:
         paid_at:
           type: string
           format: date-time
+        processed_at:
+          type: string
+          format: date-time
         shipped_at:
+          type: string
+          format: date-time
+        returned_at:
           type: string
           format: date-time
         completed_at:
@@ -2400,6 +2980,308 @@ components:
           format: date-time
         cancel_reason:
           type: string
+        refunded_at:
+          type: string
+          format: date-time
+        refund_amount:
+          type: integer
+          format: int64
+          description: Dana yang dikembalikan (manual), bisa kurang dari total
+        expires_at:
+          type: string
+          format: date-time
+          description: Batas bayar
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        payments:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminPayment'
+        buyer:
+          $ref: '#/components/schemas/AdminBuyer'
+        events:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderEvent'
+        actions:
+          type: array
+          description: 'Aksi yang boleh dilakukan peran ini sekarang: process, ship, update_shipping, return, complete, cancel, refund, to_pickup'
+          items:
+            type: string
+            enum:
+            - process
+            - ship
+            - update_shipping
+            - return
+            - complete
+            - cancel
+            - refund
+            - to_pickup
+      required:
+      - id
+      - order_no
+      - user_id
+      - status
+      - subtotal
+      - shipping_fee
+      - total
+      - total_quantity
+      - delivery_method
+      - recipient_name
+      - recipient_phone
+      - shipping_province
+      - shipping_city
+      - shipping_district
+      - shipping_postal
+      - shipping_address
+      - created_at
+      - updated_at
+      - buyer
+      - actions
+      additionalProperties: false
+    AdminOrderEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AdminOrder'
+      required:
+      - message
+      - data
+      additionalProperties: false
+    AdminOrderPage:
+      type: object
+      properties:
+        orders:
+          type: array
+          items:
+            $ref: '#/components/schemas/AdminOrder'
+        total:
+          type: integer
+          format: int64
+          description: Jumlah semua pesanan yang cocok (untuk paging)
+      required:
+      - orders
+      - total
+      additionalProperties: false
+    AdminOrderPageEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/AdminOrderPage'
+      required:
+      - message
+      - data
+      additionalProperties: false
+    StaffNoteRequest:
+      type: object
+      properties:
+        note:
+          type: string
+          maxLength: 500
+          description: Catatan staf, masuk ke riwayat pesanan
+    ShipOrderRequest:
+      type: object
+      properties:
+        courier:
+          type: string
+          description: Kode kurir dari `GET /api/v1/shipping/options`
+          example: jnt
+        tracking_number:
+          type: string
+          maxLength: 60
+          description: Wajib kecuali `kurir_toko`
+        shipping_payment:
+          type: string
+          enum:
+          - cod
+          - free
+          - paid
+        note:
+          type: string
+          maxLength: 500
+      required:
+      - courier
+    UpdateShippingRequest:
+      type: object
+      properties:
+        courier:
+          type: string
+          example: jne
+        tracking_number:
+          type: string
+          maxLength: 60
+        note:
+          type: string
+          maxLength: 500
+      required:
+      - courier
+    StaffCancelRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+      required:
+      - reason
+    RefundOrderRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Rupiah yang dikembalikan, 0 sampai total pesanan
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Alasan, mis. "COD ditolak, dipotong ongkir pergi-pulang"
+        restock:
+          type: boolean
+      required:
+      - amount
+      - note
+    ChangeDeliveryRequest:
+      type: object
+      properties:
+        delivery_method:
+          type: string
+          enum:
+          - pickup
+        note:
+          type: string
+          maxLength: 500
+      required:
+      - delivery_method
+    OrderCountsEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+        data:
+          type: object
+          description: Jumlah pesanan per status
+          additionalProperties:
+            type: integer
+      required:
+      - message
+      - data
+      additionalProperties: false
+    Order:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        order_no:
+          type: string
+          example: SP261111A1B2C3D4
+        user_id:
+          type: integer
+          format: int64
+        status:
+          type: string
+          enum:
+          - PENDING_PAYMENT
+          - PAID
+          - PROCESSING
+          - SHIPPED
+          - RETURNED
+          - COMPLETED
+          - CANCELLED
+          - EXPIRED
+          - REFUNDED
+        subtotal:
+          type: integer
+          format: int64
+        shipping_fee:
+          type: integer
+          format: int64
+          description: Ongkir tidak ditagih lewat DOKU → 0 (dibayar ke kurir saat tiba, gratis, atau ambil di toko)
+        total:
+          type: integer
+          format: int64
+        total_quantity:
+          type: integer
+        delivery_method:
+          type: string
+          enum:
+          - courier
+          - pickup
+          description: courier = dikirim ke alamat; pickup = ambil di toko
+        courier:
+          type: string
+          description: Kode kurir (wahana, jnt, jne, kurir_toko); dipilih saat checkout, bisa diganti staf saat mengirim
+        shipping_payment:
+          type: string
+          enum:
+          - cod
+          - free
+          - paid
+          description: cod = ongkir dibayar ke kurir saat paket tiba; free = ditanggung toko; paid = ongkir kirim ulang sudah dibayar lewat WhatsApp
+        cod_agreed_at:
+          type: string
+          format: date-time
+          description: Waktu pembeli menyetujui ongkir COD
+        tracking_number:
+          type: string
+          description: Nomor resi
+        recipient_name:
+          type: string
+        recipient_phone:
+          type: string
+        shipping_province:
+          type: string
+        shipping_city:
+          type: string
+        shipping_district:
+          type: string
+        shipping_postal:
+          type: string
+        shipping_address:
+          type: string
+        buyer_note:
+          type: string
+        paid_at:
+          type: string
+          format: date-time
+        processed_at:
+          type: string
+          format: date-time
+        shipped_at:
+          type: string
+          format: date-time
+        returned_at:
+          type: string
+          format: date-time
+        completed_at:
+          type: string
+          format: date-time
+        cancelled_at:
+          type: string
+          format: date-time
+        cancel_reason:
+          type: string
+        refunded_at:
+          type: string
+          format: date-time
+        refund_amount:
+          type: integer
+          format: int64
+          description: Dana yang dikembalikan (manual), bisa kurang dari total
         expires_at:
           type: string
           format: date-time
@@ -2427,6 +3309,7 @@ components:
       - shipping_fee
       - total
       - total_quantity
+      - delivery_method
       - recipient_name
       - recipient_phone
       - shipping_province
@@ -3359,6 +4242,71 @@ components:
           type: integer
           format: int64
           description: 0 = hapus tarif
+    ShippingRegion:
+      type: object
+      properties:
+        province:
+          type: string
+        cities:
+          type: array
+          items:
+            type: string
+      required:
+      - province
+      additionalProperties: false
+    ShippingOption:
+      type: object
+      properties:
+        courier:
+          type: string
+          example: jnt
+        name:
+          type: string
+          example: J&T Express
+        payment:
+          type: string
+          enum:
+          - cod
+          - free
+          description: cod = ongkir dibayar ke kurir saat paket tiba; free = ditanggung toko
+        needs_resi:
+          type: boolean
+        regions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShippingRegion'
+      required:
+      - courier
+      - name
+      - payment
+      - needs_resi
+      additionalProperties: false
+    ShippingInfo:
+      type: object
+      properties:
+        provinces:
+          type: array
+          items:
+            type: string
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShippingOption'
+      required:
+      - provinces
+      - options
+      additionalProperties: false
+    ShippingInfoEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ShippingInfo'
+      required:
+      - message
+      - data
+      additionalProperties: false
     Size:
       type: object
       properties:
@@ -3587,23 +4535,6 @@ components:
           maximum: 999
       required:
       - quantity
-    UpdateOrderStatusRequest:
-      type: object
-      properties:
-        status:
-          type: string
-          description: PAID & EXPIRED hanya dari sistem pembayaran (ditolak 400)
-          enum:
-          - PROCESSING
-          - SHIPPED
-          - COMPLETED
-          - CANCELLED
-          - REFUNDED
-        reason:
-          type: string
-          description: Disimpan untuk CANCELLED
-      required:
-      - status
     UpdatedCount:
       type: object
       properties:

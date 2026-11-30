@@ -2,8 +2,10 @@ package routes
 
 import (
 	authmiddlewares "backend/src/middlewares/AuthMiddlewares"
+	ratelimit "backend/src/middlewares/RateLimit"
 	"backend/src/modules/payment/controller"
 	"os"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
@@ -16,4 +18,6 @@ import (
 func RegisterPaymentRoutes(r *gin.RouterGroup) {
 	r.POST("/webhooks/doku", controller.DokuWebhookHandler)
 	r.POST("/orders/:id/pay", authmiddlewares.AuthMiddleware(os.Getenv("JWT_SECRET")), controller.PayOrderHandler)
+	r.POST("/orders/:id/pay/check", authmiddlewares.AuthMiddleware(os.Getenv("JWT_SECRET")),
+		ratelimit.Limit("pay-check", 20, time.Minute), controller.CheckPaymentHandler)
 }

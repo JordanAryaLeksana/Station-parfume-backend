@@ -130,7 +130,7 @@ func must(err error) {
 // resetData mengosongkan semua tabel + Redis, lalu seed katalog & akun owner.
 func resetData(t *testing.T) {
 	t.Helper()
-	tables := []string{"payment_events", "payments", "stock_movements", "order_items", "orders", "cart_items", "carts",
+	tables := []string{"order_events", "payment_events", "payments", "stock_movements", "order_items", "orders", "cart_items", "carts",
 		"variants", "product_sizes", "sizes", "product_images", "scents", "products", "categories", "users"}
 	if err := config.DB.Exec("TRUNCATE " + strings.Join(tables, ", ") + " RESTART IDENTITY CASCADE").Error; err != nil {
 		t.Fatal(err)

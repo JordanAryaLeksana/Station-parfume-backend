@@ -5,7 +5,6 @@ import (
 	"backend/src/modules/order/models"
 	"backend/src/modules/order/services"
 	paymentservices "backend/src/modules/payment/services"
-	"backend/src/repository"
 	"backend/src/utils/response"
 	"errors"
 	"strconv"
@@ -31,6 +30,10 @@ func CheckoutHandler(c *gin.Context) {
 		return
 	}
 	response.Created(c, "Order created successfully", order)
+}
+
+func ShippingOptionsHandler(c *gin.Context) {
+	response.OK(c, "Shipping options retrieved successfully", services.GetShippingInfo())
 }
 
 func GetMyOrdersHandler(c *gin.Context) {
@@ -80,28 +83,6 @@ func CancelOrderHandler(c *gin.Context) {
 	response.OK(c, "Order canceled successfully", nil)
 }
 
-func UpdateOrderStatusHandler(c *gin.Context) {
-	orderID, ok := parseID(c)
-	if !ok {
-		return
-	}
-	var input models.UpdateOrderStatusDTO
-	if err := c.ShouldBindJSON(&input); err != nil {
-		httperror.BadRequestError(c, "Invalid request body")
-		return
-	}
-	to, err := services.UpdateOrderStatus(orderID, c.GetString("role"), &input)
-	if err != nil {
-		writeError(c, err)
-		return
-	}
-	if to == repository.OrderCancelled {
-		// Sama seperti pembatalan oleh pembeli: halaman DOKU Checkout yang masih pending ditutup.
-		paymentservices.CancelOrderSessions(c.Request.Context(), orderID)
-	}
-	response.OK(c, "Order status updated successfully", nil)
-}
-
 func currentUser(c *gin.Context) (uint, bool) {
 	userID := c.GetUint("userID")
 	if userID == 0 {
@@ -130,6 +111,8 @@ func writeError(c *gin.Context, err error) {
 		httperror.BadRequestError(c, err.Error())
 	case errors.Is(err, services.ErrForbidden):
 		httperror.ForbiddenError(c, err.Error())
+	case errors.Is(err, services.ErrConflict):
+		httperror.ConflictError(c, err.Error())
 	default:
 		httperror.InternalServerError(c, "Internal server error")
 	}

@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"slices"
 	"time"
 
 	"gorm.io/datatypes"
@@ -30,28 +31,48 @@ type CartItem struct {
 const (
 	OrderPendingPayment = "PENDING_PAYMENT" // Belum Bayar (stok di-reserve)
 	OrderPaid           = "PAID"            // Sudah bayar (stok terpotong)
-	OrderProcessing     = "PROCESSING"      // Dikemas
+	OrderProcessing     = "PROCESSING"      // Dikemas / siap diambil
 	OrderShipped        = "SHIPPED"         // Dikirim
-	OrderCompleted      = "COMPLETED"       // Selesai
-	OrderCancelled      = "CANCELLED"       // Dibatalkan
-	OrderExpired        = "EXPIRED"         // Dibatalkan otomatis (tidak dibayar)
-	OrderRefunded       = "REFUNDED"        // Dana dikembalikan
+	OrderReturned       = "RETURNED"
+	OrderCompleted      = "COMPLETED" // Selesai
+	OrderCancelled      = "CANCELLED" // Dibatalkan
+	OrderExpired        = "EXPIRED"   // Dibatalkan otomatis (tidak dibayar)
+	OrderRefunded       = "REFUNDED"  // Dana dikembalikan
 )
 
-var orderTransitions = map[string][]string{
+const (
+	DeliveryCourier = "courier"
+	DeliveryPickup  = "pickup"
+
+	ShippingPaymentCOD  = "cod"
+	ShippingPaymentFree = "free"
+	ShippingPaymentPaid = "paid"
+)
+
+var unpaidTransitions = map[string][]string{
 	OrderPendingPayment: {OrderPaid, OrderCancelled, OrderExpired},
-	OrderPaid:           {OrderProcessing, OrderRefunded},
-	OrderProcessing:     {OrderShipped, OrderRefunded},
-	OrderShipped:        {OrderCompleted, OrderRefunded},
 }
 
-func CanOrderTransition(from, to string) bool {
-	for _, s := range orderTransitions[from] {
-		if s == to {
-			return true
-		}
+var orderTransitions = map[string]map[string][]string{
+	DeliveryCourier: {
+		OrderPaid:       {OrderProcessing, OrderShipped, OrderRefunded},
+		OrderProcessing: {OrderShipped, OrderRefunded},
+		OrderShipped:    {OrderCompleted, OrderReturned, OrderRefunded},
+		OrderReturned:   {OrderShipped, OrderRefunded},
+		OrderCompleted:  {OrderRefunded},
+	},
+	DeliveryPickup: {
+		OrderPaid:       {OrderProcessing, OrderRefunded},
+		OrderProcessing: {OrderCompleted, OrderRefunded},
+		OrderCompleted:  {OrderRefunded},
+	},
+}
+
+func CanOrderTransition(method, from, to string) bool {
+	if slices.Contains(unpaidTransitions[from], to) {
+		return true
 	}
-	return false
+	return slices.Contains(orderTransitions[method][from], to)
 }
 
 type Order struct {
@@ -61,9 +82,15 @@ type Order struct {
 	User          *User  `gorm:"foreignKey:UserID" json:"user,omitempty"`
 	Status        string `gorm:"size:20;not null;default:'PENDING_PAYMENT'" json:"status"`
 	Subtotal      int64  `gorm:"not null" json:"subtotal"`
-	ShippingFee   int64  `gorm:"not null" json:"shipping_fee"` // ongkir ditanggung toko → 0
+	ShippingFee   int64  `gorm:"not null" json:"shipping_fee"` // ongkir tidak lewat DOKU → 0
 	Total         int64  `gorm:"not null" json:"total"`
 	TotalQuantity int    `gorm:"not null" json:"total_quantity"`
+
+	DeliveryMethod  string     `gorm:"size:10;not null" json:"delivery_method"`
+	Courier         *string    `gorm:"size:20" json:"courier,omitempty"`
+	ShippingPayment *string    `gorm:"size:10" json:"shipping_payment,omitempty"`
+	CodAgreedAt     *time.Time `json:"cod_agreed_at,omitempty"`
+	TrackingNumber  *string    `gorm:"size:100" json:"tracking_number,omitempty"`
 
 	// snapshot alamat
 	RecipientName    string  `gorm:"size:255;not null" json:"recipient_name"`
@@ -76,10 +103,14 @@ type Order struct {
 	BuyerNote        *string `json:"buyer_note,omitempty"`
 
 	PaidAt       *time.Time `json:"paid_at,omitempty"`
+	ProcessedAt  *time.Time `json:"processed_at,omitempty"`
 	ShippedAt    *time.Time `json:"shipped_at,omitempty"`
+	ReturnedAt   *time.Time `json:"returned_at,omitempty"`
 	CompletedAt  *time.Time `json:"completed_at,omitempty"`
 	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
 	CancelReason *string    `json:"cancel_reason,omitempty"`
+	RefundedAt   *time.Time `json:"refunded_at,omitempty"`
+	RefundAmount *int64     `json:"refund_amount,omitempty"`
 	ExpiresAt    *time.Time `json:"expires_at,omitempty"`
 
 	CreatedAt time.Time      `json:"created_at"`
@@ -113,6 +144,34 @@ type OrderItem struct {
 	WeightGram    int       `gorm:"not null" json:"weight_gram"`
 	TrackStock    bool      `gorm:"not null" json:"track_stock"` // snapshot: stok di-reserve saat checkout
 	CreatedAt     time.Time `json:"created_at"`
+}
+
+const (
+	EventCreated         = "created"
+	EventPaid            = "paid"
+	EventLatePaid        = "late_paid"
+	EventProcessed       = "processed"
+	EventShipped         = "shipped"
+	EventShippingUpdated = "shipping_updated"
+	EventDeliveryChanged = "delivery_changed"
+	EventReturned        = "returned"
+	EventCompleted       = "completed"
+	EventCancelled       = "cancelled"
+	EventExpired         = "expired"
+	EventRefunded        = "refunded"
+	EventDuplicatePaid   = "duplicate_payment"
+)
+
+type OrderEvent struct {
+	ID          uint           `gorm:"primaryKey" json:"id"`
+	OrderID     uint           `gorm:"not null" json:"order_id"`
+	Action      string         `gorm:"size:30;not null" json:"action"`
+	StatusFrom  *string        `gorm:"size:20" json:"status_from,omitempty"`
+	StatusTo    *string        `gorm:"size:20" json:"status_to,omitempty"`
+	ActorUserID *uint          `json:"actor_user_id,omitempty"`
+	Note        *string        `json:"note,omitempty"`
+	Data        datatypes.JSON `gorm:"type:jsonb" json:"data,omitempty"`
+	CreatedAt   time.Time      `json:"created_at"`
 }
 
 const (

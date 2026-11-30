@@ -180,7 +180,7 @@ func TestMigration00004DownUp(t *testing.T) {
 		return scalar[int](t, "select count(*) from information_schema.columns where table_name = 'products' and column_name in ('audience', 'occasions')")
 	}
 	check(t, "00004 terpasang: kolom audience + occasions ada", cols() == 2)
-	if _, err := p.Down(ctx); err != nil {
+	if _, err := p.DownTo(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
 	check(t, "down: kolom hilang", cols() == 0)

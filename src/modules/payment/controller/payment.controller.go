@@ -35,6 +35,20 @@ func PayOrderHandler(c *gin.Context) {
 	response.OK(c, "Payment ready", payment)
 }
 
+func CheckPaymentHandler(c *gin.Context) {
+	userID := c.GetUint("userID")
+	if userID == 0 {
+		httperror.UnauthorizedError(c, "Unauthorized")
+		return
+	}
+	order, err := services.CheckPayment(c.Request.Context(), userID, c.Param("id"))
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.OK(c, "Payment status checked", order)
+}
+
 // maxWebhookBody: batas body notifikasi DOKU.
 const maxWebhookBody = 64 << 10
 
