@@ -6,9 +6,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -183,4 +185,50 @@ func TestMigration00005DownUp(t *testing.T) {
 	check(t, "up lagi: baris lama jadi kirim + ongkir gratis", cols() == 9 && events() == 1 &&
 		scalar[string](t, "select delivery_method || '/' || shipping_payment from orders where order_no = 'SPUJIRETUR01'") == "courier/free")
 	resetData(t)
+}
+
+func TestDuplicatePaymentAfterRefund(t *testing.T) {
+	resetData(t)
+	owner := ownerToken(t)
+	buyer := registerBuyer(t, "ganda@test.local")
+	lav := scalar[uint](t, "select id from variants where code = 'lavender-30-murni'")
+	if r := call(t, "POST", "/api/v1/cart/items", buyer, map[string]any{"variant_id": lav, "quantity": 1}); r.Status != 200 {
+		t.Fatalf("keranjang: %d %s", r.Status, r.Raw)
+	}
+	r := call(t, "POST", "/api/v1/orders", buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+	if r.Status != 201 {
+		t.Fatalf("checkout: %d %s", r.Status, r.Raw)
+	}
+	o := uint(num(r.Data()["id"]))
+	pay := func() string {
+		t.Helper()
+		r := call(t, "POST", fmt.Sprintf("/api/v1/orders/%d/pay", o), buyer, nil)
+		if r.Status != 200 {
+			t.Fatalf("bayar: %d %s", r.Status, r.Raw)
+		}
+		return r.Data()["reference_id"].(string)
+	}
+	orderStatus := func() string { return scalar[string](t, "select status from orders where id = ?", o) }
+	payStatus := func(ref string) string {
+		return scalar[string](t, "select status from payments where reference_id = ?", ref)
+	}
+
+	ref1 := pay()
+	if err := exec(t, "update payments set expires_at = now() + interval '30 seconds' where reference_id = ?", ref1); err != nil {
+		t.Fatal(err)
+	}
+	ref2 := pay()
+	check(t, "halaman bayar kedua dibuat (P02)", ref2 != ref1 && strings.HasSuffix(ref2, "P02"), ref1, ref2)
+	fake.complete(ref2, 0)
+	notify(t, ref2, "SUCCESS", dokuSecret)
+	check(t, "P02 lunas → pesanan PAID", orderStatus() == "PAID" && payStatus(ref2) == "PAID", orderStatus())
+	r = call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o), owner, map[string]any{"status": "REFUNDED"})
+	check(t, "pemilik mencatat dana kembali", r.Status == 200 && orderStatus() == "REFUNDED" && payStatus(ref2) == "REFUNDED", r.Status, string(r.Raw))
+
+	fake.complete(ref1, 0)
+	r = notify(t, ref1, "SUCCESS", dokuSecret)
+	check(t, "pembayaran telat dari link lama → FAILED 'pembayaran ganda', pesanan tetap REFUNDED", r.Status == 200 &&
+		payStatus(ref1) == "FAILED" && orderStatus() == "REFUNDED" &&
+		strings.Contains(scalar[string](t, "select failure_reason from payments where reference_id = ?", ref1), "ganda"),
+		r.Status, payStatus(ref1), orderStatus())
 }

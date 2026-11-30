@@ -463,11 +463,13 @@ func applyCompleted(tx *gorm.DB, p *repository.Payment, s *doku.Status) error {
 		return err
 	}
 	var paidCount int64
-	if err := tx.Model(&repository.Payment{}).Where("order_id = ? AND status = ? AND id <> ?", p.OrderID, repository.PaymentPaid, p.ID).
+	if err := tx.Model(&repository.Payment{}).
+		Where("order_id = ? AND status IN ? AND id <> ?", p.OrderID, []string{repository.PaymentPaid, repository.PaymentRefunded}, p.ID).
 		Count(&paidCount).Error; err != nil {
 		return err
 	}
-	if paidCount > 0 {
+	unpaid := order.Status == repository.OrderPendingPayment || order.Status == repository.OrderExpired || order.Status == repository.OrderCancelled
+	if paidCount > 0 || !unpaid {
 		return markFailed(tx, p, "pembayaran ganda untuk order yang sudah lunas — refund manual lewat dashboard DOKU")
 	}
 	now := time.Now()
@@ -487,7 +489,7 @@ func applyCompleted(tx *gorm.DB, p *repository.Payment, s *doku.Status) error {
 		log.Printf("pembayaran telat: order %s %s → PAID (payment %d)", order.OrderNo, prev, p.ID)
 		return nil
 	}
-	return nil // order sudah PAID/diproses (mis. ditandai manual oleh admin)
+	return nil
 }
 
 func closePending(tx *gorm.DB, p *repository.Payment, status string) error {
