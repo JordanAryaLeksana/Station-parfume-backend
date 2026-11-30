@@ -439,3 +439,151 @@ func TestAdminOrdersRead(t *testing.T) {
 	check(t, "pembeli → 403", detail(buyer, noKirim).Status == 403)
 	check(t, "nomor pesanan tidak ada → 404", detail(owner, "SPTIDAKADA00").Status == 404)
 }
+
+func TestAdminOrderActions(t *testing.T) {
+	resetData(t)
+	rec := useRecorder(t)
+	owner := ownerToken(t)
+	cs := staffToken(t, owner, "cs")
+	gudang := staffToken(t, owner, "warehouse")
+	gudangID := scalar[uint](t, "select id from users where email = 'warehouse@test.local'")
+	buyer := registerBuyer(t, "aksi-staf@test.local")
+	lav := scalar[uint](t, "select id from variants where code = 'lavender-30-murni'")
+
+	act := func(token, method, ref, action string, body any) resp {
+		t.Helper()
+		return call(t, method, "/api/v1/admin/orders/"+ref+"/"+action, token, body)
+	}
+	field := func(no, col string) string {
+		return scalar[string](t, "select coalesce("+col+"::text, '') from orders where order_no = ?", no)
+	}
+	events := func(id uint) string {
+		return scalar[string](t, "select string_agg(action, ',' order by id) from order_events where order_id = ?", id)
+	}
+	ship := func(courier, resi string) map[string]any {
+		return map[string]any{"courier": courier, "tracking_number": resi}
+	}
+
+	addToBag(t, buyer, lav, 1)
+	o1, no1 := placeOrder(t, buyer, courierBody("jnt", "Papua", "Jayapura"))
+	payAndConfirm(t, buyer, o1)
+
+	check(t, "cs tidak boleh mengemas → 403", act(cs, "POST", no1, "process", nil).Status == 403)
+	check(t, "pembeli → 403", act(buyer, "POST", no1, "process", nil).Status == 403)
+	check(t, "pesanan tidak ada → 404", act(gudang, "POST", "SPTIDAKADA00", "process", nil).Status == 404)
+	r := act(gudang, "POST", no1, "process", nil)
+	check(t, "gudang mengemas tanpa body: PROCESSING, aksi berikutnya kirim atau ganti ke ambil", r.Status == 200 &&
+		r.Data()["status"] == "PROCESSING" && slices.Equal(strList(r.Data()["actions"]), []string{"ship", "to_pickup"}) &&
+		field(no1, "processed_at") != "" && rec.count("ready", no1) == 0, r.Status, string(r.Raw))
+	check(t, "kemas dua kali → 409", act(gudang, "POST", no1, "process", nil).Status == 409)
+	check(t, "body bukan JSON → 400", act(gudang, "POST", no1, "ship", []byte("{")).Status == 400)
+	check(t, "kirim tanpa body → 400", act(gudang, "POST", no1, "ship", nil).Status == 400)
+	check(t, "kirim J&T tanpa resi → 400", act(gudang, "POST", no1, "ship", ship("jnt", " ")).Status == 400)
+	check(t, "resi terlalu pendek → 400", act(gudang, "POST", no1, "ship", ship("jnt", "JP1")).Status == 400)
+	check(t, "resi berisi simbol → 400", act(gudang, "POST", no1, "ship", ship("jnt", "JP12345/678")).Status == 400)
+	check(t, "kurir tidak dikenal → 400", act(gudang, "POST", no1, "ship", ship("pos", "JP1234567890")).Status == 400)
+	check(t, "aksi yang gagal tidak mengirim notifikasi", rec.count("shipped", no1) == 0)
+
+	r = act(gudang, "POST", no1, "ship", ship("JNT", " jp 1234 5678 90 "))
+	d := r.Data()
+	check(t, "kirim: resi dirapikan, ongkir tetap COD, notifikasi kirim sekali", r.Status == 200 && d["status"] == "SHIPPED" &&
+		d["tracking_number"] == "JP1234567890" && d["courier"] == "jnt" && d["shipping_payment"] == "cod" &&
+		field(no1, "shipped_at") != "" && rec.count("shipped", no1) == 1 &&
+		slices.Equal(strList(d["actions"]), []string{"update_shipping", "return", "complete"}), string(r.Raw))
+	check(t, "cs tidak boleh mengubah resi → 403", act(cs, "PATCH", no1, "shipping", ship("jne", "CGK123456789")).Status == 403)
+	r = act(gudang, "PATCH", no1, "shipping", map[string]any{"courier": "jne", "tracking_number": "cgk123456789", "note": "salah pilih kurir"})
+	check(t, "betulkan kurir dan resi: resi lama tercatat, status tetap, tanpa notifikasi baru", r.Status == 200 &&
+		r.Data()["status"] == "SHIPPED" && r.Data()["courier"] == "jne" && r.Data()["tracking_number"] == "CGK123456789" &&
+		scalar[string](t, "select data->>'previous_tracking_number' from order_events where order_id = ? and action = 'shipping_updated'", o1) == "JP1234567890" &&
+		rec.count("shipped", no1) == 1, string(r.Raw))
+	r = act(gudang, "PATCH", no1, "shipping", ship("jne", "CGK123456789"))
+	check(t, "simpan ulang data yang sama: 200 tanpa catatan baru", r.Status == 200 &&
+		scalar[int](t, "select count(*) from order_events where order_id = ? and action = 'shipping_updated'", o1) == 1)
+
+	r = act(gudang, "POST", no1, "return", map[string]any{"note": "COD ditolak, pembeli tidak mau bayar ongkir"})
+	check(t, "paket kembali: RETURNED, waktu dan catatan tersimpan, notifikasi sekali, bisa dikirim ulang", r.Status == 200 &&
+		r.Data()["status"] == "RETURNED" && field(no1, "returned_at") != "" && rec.count("returned", no1) == 1 &&
+		scalar[string](t, "select note from order_events where order_id = ? and action = 'returned'", o1) == "COD ditolak, pembeli tidak mau bayar ongkir" &&
+		slices.Equal(strList(r.Data()["actions"]), []string{"ship"}), string(r.Raw))
+	check(t, "kirim ulang dengan resi yang sama → 400", act(gudang, "POST", no1, "ship", ship("jne", "cgk 1234 56789")).Status == 400)
+	r = act(gudang, "POST", no1, "ship", ship("jne", "CGK987654321"))
+	check(t, "kirim ulang: ongkir sudah dibayar, resi lama tercatat, notifikasi kirim kedua", r.Status == 200 &&
+		r.Data()["status"] == "SHIPPED" && r.Data()["shipping_payment"] == "paid" && r.Data()["tracking_number"] == "CGK987654321" &&
+		rec.count("shipped", no1) == 2 &&
+		scalar[string](t, "select data->>'previous_tracking_number' from order_events where order_id = ? and action = 'shipped' order by id desc limit 1", o1) == "CGK123456789", string(r.Raw))
+	r = act(gudang, "POST", no1, "complete", nil)
+	check(t, "selesai: COMPLETED dan gudang tidak punya aksi lagi", r.Status == 200 && r.Data()["status"] == "COMPLETED" &&
+		len(strList(r.Data()["actions"])) == 0 && field(no1, "completed_at") != "", string(r.Raw))
+	check(t, "selesai dua kali → 409", act(gudang, "POST", no1, "complete", nil).Status == 409)
+	check(t, "riwayat lengkap, tampil juga di detail", events(o1) == "created,paid,processed,shipped,shipping_updated,returned,shipped,completed" &&
+		len(asList(r.Data()["events"])) == 8, events(o1))
+	check(t, "aksi staf tercatat atas nama gudang", scalar[int](t,
+		"select count(*) from order_events where order_id = ? and action not in ('created', 'paid') and actor_user_id = ?", o1, gudangID) == 6)
+
+	addToBag(t, buyer, lav, 1)
+	o2, no2 := placeOrder(t, buyer, map[string]any{"delivery_method": "pickup", "recipient_name": "Ambil Sendiri", "recipient_phone": "081299990000"})
+	payAndConfirm(t, buyer, o2)
+	check(t, "ambil di toko tidak bisa dikirim → 409", act(gudang, "POST", no2, "ship", ship("jne", "CGK111111111")).Status == 409)
+	codes := make([]int, 2)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			req, _ := http.NewRequest("POST", srv.URL+"/api/v1/admin/orders/"+no2+"/process", nil)
+			req.Header.Set("Authorization", "Bearer "+gudang)
+			if res, err := http.DefaultClient.Do(req); err == nil {
+				codes[i] = res.StatusCode
+				res.Body.Close()
+			}
+		}(i)
+	}
+	wg.Wait()
+	slices.Sort(codes)
+	check(t, "klik ganda bersamaan: satu berhasil, satu 409, notifikasi siap diambil sekali", slices.Equal(codes, []int{200, 409}) &&
+		field(no2, "status") == "PROCESSING" && rec.count("ready", no2) == 1, codes, rec.events)
+	r = call(t, "GET", "/api/v1/admin/orders/"+no2, gudang, nil)
+	check(t, "siap diambil: aksi berikutnya hanya selesai", slices.Equal(strList(r.Data()["actions"]), []string{"complete"}), string(r.Raw))
+	r = act(gudang, "POST", no2, "complete", nil)
+	check(t, "sudah diambil: COMPLETED", r.Status == 200 && r.Data()["status"] == "COMPLETED", string(r.Raw))
+
+	addToBag(t, buyer, lav, 1)
+	o3, no3 := placeOrder(t, buyer, courierBody("wahana", "DKI Jakarta", "Jakarta Selatan"))
+	payAndConfirm(t, buyer, o3)
+	r = act(gudang, "PATCH", no3, "delivery", map[string]any{"delivery_method": "pickup"})
+	check(t, "ganti ke ambil saat PAID: kurir dan ongkir dikosongkan, belum siap diambil", r.Status == 200 &&
+		r.Data()["delivery_method"] == "pickup" && r.Data()["courier"] == nil && r.Data()["shipping_payment"] == nil &&
+		r.Data()["status"] == "PAID" && rec.count("ready", no3) == 0 && rec.count("paid", no3) == 1 &&
+		slices.Equal(strList(r.Data()["actions"]), []string{"process"}) && events(o3) == "created,paid,delivery_changed", string(r.Raw))
+
+	addToBag(t, buyer, lav, 1)
+	o4, no4 := placeOrder(t, buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+	payAndConfirm(t, buyer, o4)
+	act(gudang, "POST", no4, "process", nil)
+	r = act(gudang, "PATCH", no4, "delivery", map[string]any{"delivery_method": "pickup", "note": "pembeli minta ambil sendiri"})
+	check(t, "ganti ke ambil saat dikemas: langsung siap diambil, notifikasi sekali, kurir lama tercatat", r.Status == 200 &&
+		r.Data()["status"] == "PROCESSING" && r.Data()["delivery_method"] == "pickup" && rec.count("ready", no4) == 1 &&
+		scalar[string](t, "select data->>'previous_courier' from order_events where order_id = ? and action = 'delivery_changed'", o4) == "jne", string(r.Raw))
+	check(t, "ganti lagi → 409", act(gudang, "PATCH", no4, "delivery", map[string]any{"delivery_method": "pickup"}).Status == 409)
+	check(t, "ganti ke kirim tidak didukung → 400", act(gudang, "PATCH", no4, "delivery", map[string]any{"delivery_method": "courier"}).Status == 400)
+
+	bs := scalar[uint](t, "select v.id from variants v join products p on p.id = v.product_id where p.code = 'botol-spray' order by v.id limit 1")
+	call(t, "POST", "/api/v1/admin/inventory/adjustments", owner, map[string]any{"adjustments": []map[string]any{{"variant_id": bs, "mode": "set", "quantity": 5}}})
+	addToBag(t, buyer, bs, 2)
+	o5, no5 := placeOrder(t, buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+	r = call(t, "POST", fmt.Sprintf("/api/v1/orders/%d/pay", o5), buyer, nil)
+	ref5, _ := r.Data()["reference_id"].(string)
+	fake.choose(ref5, "VIRTUAL_ACCOUNT", "VIRTUAL_ACCOUNT_BRI")
+	reserved := func() int { return scalar[int](t, "select reserved from variants where id = ?", bs) }
+	check(t, "pesanan belum bayar menahan 2 stok", reserved() == 2, reserved())
+	check(t, "gudang tidak boleh membatalkan → 403", act(gudang, "POST", no5, "cancel", map[string]any{"reason": "stok habis"}).Status == 403)
+	check(t, "batal dengan alasan kosong → 400", act(owner, "POST", no5, "cancel", map[string]any{"reason": "  "}).Status == 400)
+	check(t, "batal tanpa body → 400", act(owner, "POST", no5, "cancel", nil).Status == 400)
+	r = act(owner, "POST", no5, "cancel", map[string]any{"reason": "stok habis"})
+	pays := asList(r.Data()["payments"])
+	check(t, "owner membatalkan: alasan tersimpan, stok tertahan dilepas, halaman DOKU ditutup", r.Status == 200 &&
+		r.Data()["status"] == "CANCELLED" && field(no5, "cancel_reason") == "stok habis" && reserved() == 0 &&
+		fake.status(ref5) == "CANCELLED" && len(pays) == 1 && pays[0].(map[string]any)["status"] == "CANCELLED" &&
+		events(o5) == "created,cancelled", r.Status, string(r.Raw), reserved(), fake.status(ref5))
+	check(t, "batal dua kali → 409", act(owner, "POST", no5, "cancel", map[string]any{"reason": "stok habis"}).Status == 409)
+}

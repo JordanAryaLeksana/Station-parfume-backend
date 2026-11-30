@@ -205,11 +205,15 @@ func FindOrderForUser(ref string, userID uint) (*repository.Order, error) {
 }
 
 func findOrder(db *gorm.DB, ref string, userID *uint) (*repository.Order, error) {
-	ref = strings.TrimSpace(ref)
 	q := orderQuery(db)
 	if userID != nil {
 		q = q.Where("user_id = ?", *userID)
 	}
+	return firstByRef(q, ref)
+}
+
+func firstByRef(q *gorm.DB, ref string) (*repository.Order, error) {
+	ref = strings.TrimSpace(ref)
 	if id, err := strconv.ParseUint(ref, 10, 64); err == nil && id > 0 {
 		q = q.Where("id = ?", id)
 	} else if ref != "" && len(ref) <= 32 {

@@ -27,5 +27,12 @@ func RegisterOrderRoutes(rg *gin.RouterGroup) {
 		admin.GET("", controller.AdminListOrdersHandler)
 		admin.GET("/counts", controller.AdminOrderCountsHandler)
 		admin.GET("/:id", controller.AdminGetOrderHandler)
+		admin.POST("/:id/process", controller.AdminProcessOrderHandler)
+		admin.POST("/:id/ship", controller.AdminShipOrderHandler)
+		admin.PATCH("/:id/shipping", controller.AdminUpdateShippingHandler)
+		admin.POST("/:id/return", controller.AdminReturnOrderHandler)
+		admin.POST("/:id/complete", controller.AdminCompleteOrderHandler)
+		admin.POST("/:id/cancel", controller.AdminCancelOrderHandler)
+		admin.PATCH("/:id/delivery", controller.AdminChangeDeliveryHandler)
 	}
 }

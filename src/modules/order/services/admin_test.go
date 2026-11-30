@@ -4,6 +4,7 @@ import (
 	"backend/src/repository"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -51,3 +52,41 @@ func TestRequireAction(t *testing.T) {
 }
 
 func isErr(err, target error) bool { return errors.Is(err, target) }
+
+func TestResiFor(t *testing.T) {
+	jnt, _ := FindShippingOption("jnt")
+	toko, _ := FindShippingOption("kurir_toko")
+	cases := []struct {
+		option ShippingOption
+		raw    string
+		want   string
+		ok     bool
+	}{
+		{jnt, " jp 1234 5678 90 ", "JP1234567890", true},
+		{jnt, "cgk-0012345", "CGK-0012345", true},
+		{jnt, "", "", false},
+		{jnt, "   ", "", false},
+		{jnt, "JP123", "", false},
+		{jnt, "JP12345/678", "", false},
+		{jnt, strings.Repeat("A", 41), "", false},
+		{toko, "", "", true},
+		{toko, "antar01", "ANTAR01", true},
+	}
+	for _, c := range cases {
+		got, err := resiFor(c.option, c.raw)
+		if (err == nil) != c.ok {
+			t.Errorf("%s %q: err %v, mau ok=%v", c.option.Courier, c.raw, err, c.ok)
+			continue
+		}
+		if err != nil && !isErr(err, ErrValidation) {
+			t.Errorf("%s %q: mau ErrValidation, dapat %v", c.option.Courier, c.raw, err)
+		}
+		gotStr := ""
+		if got != nil {
+			gotStr = *got
+		}
+		if gotStr != c.want {
+			t.Errorf("%s %q = %q, mau %q", c.option.Courier, c.raw, gotStr, c.want)
+		}
+	}
+}

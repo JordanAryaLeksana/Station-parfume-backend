@@ -43,3 +43,29 @@ type AdminOrderPage struct {
 	Orders []AdminOrder `json:"orders"`
 	Total  int64        `json:"total"`
 }
+
+type StaffNoteDTO struct {
+	Note *string `json:"note" validate:"omitempty,max=500"`
+}
+
+type ShipOrderDTO struct {
+	Courier         string  `json:"courier" validate:"required,max=20"`
+	TrackingNumber  string  `json:"tracking_number" validate:"max=60"`
+	ShippingPayment *string `json:"shipping_payment" validate:"omitempty,oneof=cod free paid"`
+	Note            *string `json:"note" validate:"omitempty,max=500"`
+}
+
+type UpdateShippingDTO struct {
+	Courier        string  `json:"courier" validate:"required,max=20"`
+	TrackingNumber string  `json:"tracking_number" validate:"max=60"`
+	Note           *string `json:"note" validate:"omitempty,max=500"`
+}
+
+type StaffCancelDTO struct {
+	Reason string `json:"reason" validate:"required,max=500"`
+}
+
+type ChangeDeliveryDTO struct {
+	DeliveryMethod string  `json:"delivery_method" validate:"required,oneof=pickup"`
+	Note           *string `json:"note" validate:"omitempty,max=500"`
+}

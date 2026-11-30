@@ -43,19 +43,43 @@ func Use(n Notifier) {
 }
 
 func StatusChanged(order repository.Order) {
+	send(moment(order), order)
+}
+
+func Changed(before, after repository.Order) {
+	if m := moment(after); m != moment(before) {
+		send(m, after)
+	}
+}
+
+func moment(o repository.Order) string {
+	switch o.Status {
+	case repository.OrderPaid:
+		return "paid"
+	case repository.OrderShipped:
+		return "shipped"
+	case repository.OrderProcessing:
+		if o.DeliveryMethod == repository.DeliveryPickup {
+			return "ready"
+		}
+	case repository.OrderReturned:
+		return "returned"
+	}
+	return ""
+}
+
+func send(m string, order repository.Order) {
 	mu.RLock()
 	n := current
 	mu.RUnlock()
-	switch order.Status {
-	case repository.OrderPaid:
+	switch m {
+	case "paid":
 		n.OrderPaid(order)
-	case repository.OrderShipped:
+	case "shipped":
 		n.OrderShipped(order)
-	case repository.OrderProcessing:
-		if order.DeliveryMethod == repository.DeliveryPickup {
-			n.OrderReadyForPickup(order)
-		}
-	case repository.OrderReturned:
+	case "ready":
+		n.OrderReadyForPickup(order)
+	case "returned":
 		n.OrderReturned(order)
 	}
 }
