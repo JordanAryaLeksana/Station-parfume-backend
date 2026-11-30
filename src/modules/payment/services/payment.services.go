@@ -616,16 +616,8 @@ func ReconcileAndExpire(ctx context.Context, now time.Time) (expired int, err er
 		return 0, err
 	}
 	for _, p := range stale {
-		_, cur, err := syncTransaction(ctx, p.ReferenceID)
-		if err != nil {
+		if err := syncPayment(ctx, p); err != nil {
 			log.Printf("rekonsiliasi payment %d: %v", p.ID, err)
-			continue
-		}
-		if cur == doku.StatusSuccess {
-			// notifikasi yang tadinya dijawab 503 sekarang sudah tertangani
-			config.DB.Model(&repository.PaymentEvent{}).
-				Where("provider = ? AND provider_payment_id = ? AND processed_at IS NULL", repository.PaymentProviderDoku, p.ReferenceID).
-				Updates(map[string]any{"processed_at": time.Now(), "process_error": nil, "payment_id": p.ID})
 		}
 	}
 	ids, err := orderservices.OverdueOrderIDs(now)
@@ -664,6 +656,52 @@ func ReconcileAndExpire(ctx context.Context, now time.Time) (expired int, err er
 		}
 	}
 	return expired, nil
+}
+
+func syncPayment(ctx context.Context, p repository.Payment) error {
+	_, cur, err := syncTransaction(ctx, p.ReferenceID)
+	if err != nil || cur != doku.StatusSuccess {
+		return err
+	}
+	// notifikasi yang tadinya dijawab 503 sekarang sudah tertangani
+	return config.DB.Model(&repository.PaymentEvent{}).
+		Where("provider = ? AND provider_payment_id = ? AND processed_at IS NULL", repository.PaymentProviderDoku, p.ReferenceID).
+		Updates(map[string]any{"processed_at": time.Now(), "process_error": nil, "payment_id": p.ID}).Error
+}
+
+func CheckPayment(ctx context.Context, userID uint, ref string) (*repository.Order, error) {
+	order, err := orderservices.FindOrderForUser(ref, userID)
+	if errors.Is(err, orderservices.ErrNotFound) {
+		return nil, fmt.Errorf("order %s: %w", ref, ErrNotFound)
+	}
+	if err != nil || order.Status != repository.OrderPendingPayment {
+		return order, err
+	}
+	if !configured() {
+		return nil, ErrNotConfigured
+	}
+	var pending []repository.Payment
+	if err := config.DB.Where("order_id = ? AND status = ? AND provider = ? AND provider_session_id IS NOT NULL",
+		order.ID, repository.PaymentPending, repository.PaymentProviderDoku).Order("id").Find(&pending).Error; err != nil {
+		return nil, err
+	}
+	if len(pending) == 0 {
+		return order, nil
+	}
+	var syncErr error
+	for _, p := range pending {
+		if err := syncPayment(ctx, p); err != nil && syncErr == nil {
+			syncErr = err
+		}
+	}
+	fresh, err := orderservices.FindOrderForUser(strconv.FormatUint(uint64(order.ID), 10), userID)
+	if err != nil {
+		return nil, err
+	}
+	if fresh.Status == repository.OrderPendingPayment && syncErr != nil {
+		return nil, syncErr
+	}
+	return fresh, nil
 }
 
 func toResponse(p repository.Payment) *models.PaymentResponseDTO {

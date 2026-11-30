@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 
 	"backend/migrations"
 	"backend/src/config"
+	"backend/src/modules/payment/doku"
+	paymentservices "backend/src/modules/payment/services"
 	notifypkg "backend/src/notify"
 	"backend/src/repository"
 )
@@ -657,4 +660,84 @@ func TestAdminRefund(t *testing.T) {
 	before = stock()
 	r = refund(owner, no3, map[string]any{"amount": total3, "note": "barang ternyata tidak ada", "restock": false})
 	check(t, "restock false dari PAID: stok tetap", r.Status == 200 && stock() == before && refundEvent(o3, "restock") == "false", r.Status, stock(), before)
+}
+
+type downGateway struct{ *fakeDoku }
+
+func (downGateway) GetStatus(context.Context, string) (*doku.Status, error) {
+	return nil, errors.New("doku tidak bisa dihubungi")
+}
+
+func TestPaymentCheck(t *testing.T) {
+	resetData(t)
+	rec := useRecorder(t)
+	t.Cleanup(func() { paymentservices.Configure(fake, paymentSettings) })
+	buyer := registerBuyer(t, "cek-bayar@test.local")
+	other := registerBuyer(t, "orang-lain@test.local")
+	lav := scalar[uint](t, "select id from variants where code = 'lavender-30-murni'")
+	checkPay := func(token, ref string) resp {
+		t.Helper()
+		return call(t, "POST", "/api/v1/orders/"+ref+"/pay/check", token, nil)
+	}
+	startPay := func(id uint) string {
+		t.Helper()
+		r := call(t, "POST", fmt.Sprintf("/api/v1/orders/%d/pay", id), buyer, nil)
+		if r.Status != 200 {
+			t.Fatalf("bayar: %d %s", r.Status, r.Raw)
+		}
+		return r.Data()["reference_id"].(string)
+	}
+	unprocessed := func(ref string) int {
+		return scalar[int](t, "select count(*) from payment_events where provider_payment_id = ? and processed_at is null", ref)
+	}
+
+	addToBag(t, buyer, lav, 1)
+	o1, no1 := placeOrder(t, buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+	r := checkPay(buyer, no1)
+	check(t, "belum ada halaman bayar: pesanan dikembalikan apa adanya", r.Status == 200 && r.Data()["status"] == "PENDING_PAYMENT", r.Status, string(r.Raw))
+	ref1 := startPay(o1)
+	r = checkPay(buyer, no1)
+	check(t, "belum dibayar di DOKU: tetap menunggu", r.Status == 200 && r.Data()["status"] == "PENDING_PAYMENT", r.Status)
+	check(t, "pesanan orang lain → 404", checkPay(other, no1).Status == 404)
+	check(t, "tanpa login → 401", checkPay("", no1).Status == 401)
+
+	fake.choose(ref1, "VIRTUAL_ACCOUNT", "VIRTUAL_ACCOUNT_BRI")
+	check(t, "notifikasi lunas datang saat DOKU masih PENDING → 503, belum terproses", notify(t, ref1, "SUCCESS", dokuSecret).Status == 503 &&
+		unprocessed(ref1) == 1)
+	fake.complete(ref1, 0)
+	r = checkPay(buyer, strings.ToLower(no1))
+	check(t, "lunas di DOKU sebelum webhook sampai: cek langsung → PAID, notifikasi sekali, catatan webhook selesai", r.Status == 200 &&
+		r.Data()["status"] == "PAID" && rec.count("paid", no1) == 1 && unprocessed(ref1) == 0, r.Status, string(r.Raw))
+	r = checkPay(buyer, fmt.Sprint(o1))
+	check(t, "cek lagi pakai ID: tetap PAID tanpa notifikasi kedua, tanpa data internal DOKU", r.Status == 200 &&
+		r.Data()["status"] == "PAID" && rec.count("paid", no1) == 1 &&
+		!strings.Contains(string(r.Raw), "provider_session_id") && !strings.Contains(string(r.Raw), "failure_reason"), string(r.Raw))
+
+	addToBag(t, buyer, lav, 1)
+	o2, no2 := placeOrder(t, buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+	startPay(o2)
+	paymentservices.Configure(downGateway{fake}, paymentSettings)
+	check(t, "DOKU tidak bisa dihubungi → 502", checkPay(buyer, no2).Status == 502)
+	r = checkPay(buyer, no1)
+	check(t, "pesanan yang sudah lunas tidak perlu DOKU → 200", r.Status == 200 && r.Data()["status"] == "PAID", r.Status)
+	paymentservices.Configure(nil, paymentservices.Settings{})
+	check(t, "pembayaran belum dikonfigurasi → 503", checkPay(buyer, no2).Status == 503)
+	paymentservices.Configure(fake, paymentSettings)
+
+	ctx := context.Background()
+	keys, err := config.RedisClient.Keys(ctx, "rl:pay-check:*").Result()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(keys) > 0 {
+		config.RedisClient.Del(ctx, keys...)
+	}
+	ok := 0
+	for range 20 {
+		if checkPay(buyer, no1).Status == 200 {
+			ok++
+		}
+	}
+	r = checkPay(buyer, no1)
+	check(t, "20 cek per menit boleh, ke-21 → 429 + Retry-After", ok == 20 && r.Status == 429 && r.Header.Get("Retry-After") != "", ok, r.Status)
 }

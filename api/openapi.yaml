@@ -1632,6 +1632,41 @@ paths:
           $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/DefaultError'
+  /api/v1/orders/{id}/pay/check:
+    post:
+      tags:
+      - Pembayaran
+      summary: Cek pembayaran langsung ke DOKU
+      operationId: post_api_v1_orders_id_pay_check
+      description: 'Untuk halaman hasil bayar: status halaman Checkout yang masih PENDING dicek ke DOKU saat itu juga (tanpa menunggu notifikasi), lalu pesanan terbaru dikembalikan dalam bentuk yang sama dengan `GET /api/v1/orders/{id}`. Pesanan yang sudah tidak menunggu pembayaran dikembalikan apa adanya tanpa menghubungi DOKU. Hanya pemilik pesanan; maks 20 request per menit per IP. 503 kalau pembayaran belum dikonfigurasi, 502 kalau DOKU tidak bisa dihubungi dan pesanan masih menunggu pembayaran.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Pesanan terbaru
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '502':
+          $ref: '#/components/responses/BadGateway'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/DefaultError'
   /api/v1/products:
     get:
       tags:
