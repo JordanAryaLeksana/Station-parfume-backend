@@ -21,4 +21,11 @@ func RegisterOrderRoutes(rg *gin.RouterGroup) {
 		orderGroup.PUT("/:id/cancel", controller.CancelOrderHandler)
 		orderGroup.PUT("/:id/status", authMiddleware.RoleBasedAccess(repository.RoleOwner, repository.RoleAdmin, repository.RoleWarehouse), controller.UpdateOrderStatusHandler)
 	}
+
+	admin := rg.Group("/admin/orders", authMiddleware.AuthMiddleware(os.Getenv("JWT_SECRET")), authMiddleware.RoleBasedAccess(repository.StaffRoles...))
+	{
+		admin.GET("", controller.AdminListOrdersHandler)
+		admin.GET("/counts", controller.AdminOrderCountsHandler)
+		admin.GET("/:id", controller.AdminGetOrderHandler)
+	}
 }

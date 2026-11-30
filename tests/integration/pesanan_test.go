@@ -339,3 +339,103 @@ func TestOrderEventsAndRestock(t *testing.T) {
 		scalar[uint](t, "select actor_user_id from order_events where order_id = ? and action = 'cancelled'", o3) == buyerID, events(o3))
 	check(t, "pesanan batal tidak mengirim notifikasi", rec.count("paid", no3) == 0)
 }
+
+func addToBag(t *testing.T, token string, variantID uint, qty int) {
+	t.Helper()
+	if r := call(t, "POST", "/api/v1/cart/items", token, map[string]any{"variant_id": variantID, "quantity": qty}); r.Status != 200 {
+		t.Fatalf("keranjang: %d %s", r.Status, r.Raw)
+	}
+}
+
+func placeOrder(t *testing.T, token string, body map[string]any) (uint, string) {
+	t.Helper()
+	r := call(t, "POST", "/api/v1/orders", token, body)
+	if r.Status != 201 {
+		t.Fatalf("checkout: %d %s", r.Status, r.Raw)
+	}
+	return uint(num(r.Data()["id"])), r.Data()["order_no"].(string)
+}
+
+func payAndConfirm(t *testing.T, token string, orderID uint) string {
+	t.Helper()
+	r := call(t, "POST", fmt.Sprintf("/api/v1/orders/%d/pay", orderID), token, nil)
+	if r.Status != 200 {
+		t.Fatalf("bayar: %d %s", r.Status, r.Raw)
+	}
+	ref := r.Data()["reference_id"].(string)
+	fake.complete(ref, 0)
+	notify(t, ref, "SUCCESS", dokuSecret)
+	return ref
+}
+
+func staffToken(t *testing.T, owner, role string) string {
+	t.Helper()
+	email := role + "@test.local"
+	if r := call(t, "POST", "/api/v1/users", owner, map[string]any{"name": "Staf " + role, "email": email, "password": buyerPassword, "role": role}); r.Status != 201 {
+		t.Fatalf("buat staf %s: %d %s", role, r.Status, r.Raw)
+	}
+	a, _ := login(t, "/api/v1/auth/login/admin", email, buyerPassword)
+	return a
+}
+
+func strList(v any) []string {
+	var out []string
+	for _, x := range asList(v) {
+		s, _ := x.(string)
+		out = append(out, s)
+	}
+	return out
+}
+
+func TestAdminOrdersRead(t *testing.T) {
+	resetData(t)
+	owner := ownerToken(t)
+	cs := staffToken(t, owner, "cs")
+	gudang := staffToken(t, owner, "warehouse")
+	buyer := registerBuyer(t, "staf-baca@test.local")
+	lav := scalar[uint](t, "select id from variants where code = 'lavender-30-murni'")
+
+	addToBag(t, buyer, lav, 1)
+	_, noPick := placeOrder(t, buyer, map[string]any{"delivery_method": "pickup", "recipient_name": "Ambil Sendiri", "recipient_phone": "0812 9999 0000"})
+	addToBag(t, buyer, lav, 2)
+	oKirim, noKirim := placeOrder(t, buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+	payAndConfirm(t, buyer, oKirim)
+
+	list := func(token, query string) resp { return call(t, "GET", "/api/v1/admin/orders"+query, token, nil) }
+	orderNos := func(r resp) []string {
+		var out []string
+		for _, o := range asList(r.Data()["orders"]) {
+			out = append(out, o.(map[string]any)["order_no"].(string))
+		}
+		return out
+	}
+	r := list(cs, "")
+	first, _ := asList(r.Data()["orders"])[0].(map[string]any)
+	check(t, "cs bisa melihat daftar: 2 pesanan, terbaru dulu, dengan data pembeli", r.Status == 200 && num(r.Data()["total"]) == 2 &&
+		slices.Equal(orderNos(r), []string{noKirim, noPick}) && first["buyer"].(map[string]any)["email"] == "staf-baca@test.local", r.Status, string(r.Raw))
+	check(t, "filter status PAID → 1", slices.Equal(orderNos(list(cs, "?status=PAID")), []string{noKirim}))
+	check(t, "filter beberapa status", len(orderNos(list(cs, "?status=PAID,PENDING_PAYMENT"))) == 2)
+	check(t, "status tidak dikenal → 400", list(cs, "?status=HILANG").Status == 400)
+	check(t, "cari nomor pesanan (huruf kecil)", slices.Equal(orderNos(list(cs, "?q="+strings.ToLower(noPick))), []string{noPick}))
+	check(t, "cari nomor HP dalam format lain", slices.Equal(orderNos(list(cs, "?q=%2B6281299990000")), []string{noPick}))
+	check(t, "cari email pembeli", len(orderNos(list(cs, "?q=staf-baca"))) == 2)
+	check(t, "paging: limit 1 offset 1", slices.Equal(orderNos(list(cs, "?limit=1&offset=1")), []string{noPick}) &&
+		num(list(cs, "?limit=1&offset=1").Data()["total"]) == 2)
+	check(t, "pembeli → 403", list(buyer, "").Status == 403)
+
+	r = call(t, "GET", "/api/v1/admin/orders/counts", cs, nil)
+	check(t, "angka per status", r.Status == 200 && num(r.Data()["PAID"]) == 1 && num(r.Data()["PENDING_PAYMENT"]) == 1 && num(r.Data()["SHIPPED"]) == 0, string(r.Raw))
+
+	detail := func(token, ref string) resp { return call(t, "GET", "/api/v1/admin/orders/"+ref, token, nil) }
+	r = detail(cs, noKirim)
+	d := r.Data()
+	payments := asList(d["payments"])
+	check(t, "detail untuk cs: pembeli, pembayaran lunas, riwayat, tanpa aksi", r.Status == 200 &&
+		d["buyer"].(map[string]any)["name"] == "Pembeli" && len(payments) == 1 && payments[0].(map[string]any)["status"] == "PAID" &&
+		len(asList(d["events"])) == 2 && len(strList(d["actions"])) == 0, string(r.Raw))
+	check(t, "detail untuk gudang: kemas, kirim, ganti ke ambil", slices.Equal(strList(detail(gudang, noKirim).Data()["actions"]), []string{"process", "ship", "to_pickup"}))
+	check(t, "detail untuk owner: + kembalikan dana", slices.Equal(strList(detail(owner, strings.ToLower(noKirim)).Data()["actions"]), []string{"process", "ship", "to_pickup", "refund"}))
+	check(t, "pesanan belum bayar: owner boleh batalkan", slices.Equal(strList(detail(owner, noPick).Data()["actions"]), []string{"cancel"}))
+	check(t, "pembeli → 403", detail(buyer, noKirim).Status == 403)
+	check(t, "nomor pesanan tidak ada → 404", detail(owner, "SPTIDAKADA00").Status == 404)
+}

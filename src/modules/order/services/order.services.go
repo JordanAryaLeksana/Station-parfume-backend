@@ -201,15 +201,24 @@ func snapshotItem(v *repository.Variant, qty int) repository.OrderItem {
 // pesanan ("SP261111A1B2C3D4", tidak peka huruf besar/kecil). Halaman sukses
 // pembayaran (callback_url DOKU) membawa ?order=<nomor pesanan>.
 func FindOrderForUser(ref string, userID uint) (*repository.Order, error) {
+	return findOrder(config.DB, ref, &userID)
+}
+
+func findOrder(db *gorm.DB, ref string, userID *uint) (*repository.Order, error) {
 	ref = strings.TrimSpace(ref)
-	if id, err := strconv.ParseUint(ref, 10, 64); err == nil && id > 0 {
-		return GetOrderForUser(uint(id), userID)
+	q := orderQuery(db)
+	if userID != nil {
+		q = q.Where("user_id = ?", *userID)
 	}
-	if ref == "" || len(ref) > 32 {
+	if id, err := strconv.ParseUint(ref, 10, 64); err == nil && id > 0 {
+		q = q.Where("id = ?", id)
+	} else if ref != "" && len(ref) <= 32 {
+		q = q.Where("order_no = ?", strings.ToUpper(ref))
+	} else {
 		return nil, fmt.Errorf("order %q: %w", ref, ErrNotFound)
 	}
 	var order repository.Order
-	err := orderQuery(config.DB).Where("order_no = ? AND user_id = ?", strings.ToUpper(ref), userID).First(&order).Error
+	err := q.First(&order).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("order %q: %w", ref, ErrNotFound)
 	}
