@@ -1,5 +1,12 @@
-# Rancangan pelacakan & monitoring pesanan — DITUNDA
+# Rancangan pelacakan & monitoring pesanan — DIGANTIKAN TAHAP 4
 
+> **Status (2026-11-30): digantikan tahap 4.** Setelah dibahas dengan owner, yang dibangun adalah skema yang lebih
+> sederhana: pembeli memilih Wahana (gratis, Jabodetabek/Jawa Tengah/Jawa Timur), J&T/JNE (ongkir COD), diantar toko
+> (Kab. Karawang), atau ambil di toko; staf mencatat kurir dan resi lewat aksi `/admin/orders/:id/*`; riwayat pesanan
+> di `order_events`; status baru `RETURNED`, bukan `DELIVERED`. Lihat [`schema/README.md`](schema/README.md) §3–§5 dan
+> migrasi `00005_order_delivery.sql`. Isi `git stash` di bawah dipakai sebagai bahan dan tidak di-apply (nomor
+> migrasinya bentrok). Dokumen ini disimpan sebagai catatan riset.
+>
 > **Status (2026-11-11):** ditunda oleh Pilot untuk didiskusikan dengan owner. Belum ada kode di `master`.
 > Kode setengah jadi (migrasi `00002_order_tracking.sql`, aturan SLA, daftar kurir) disimpan di `git stash`
 > dengan pesan *"WIP tugas 2: pelacakan pesanan (ditunda — diskusi dengan owner)"*. Migrasi 00002 belum pernah

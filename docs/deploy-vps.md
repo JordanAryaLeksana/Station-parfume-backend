@@ -176,7 +176,7 @@ Yang wajib diganti di `nano`:
 | `GOOGLE_REDIRECT_URL` | `https://api.tokoanda.com/api/v1/auth/google/callback` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Dari Google Cloud Console (boleh kosong dulu) |
 | `DOKU_CLIENT_ID` / `DOKU_SECRET_KEY` / `DOKU_IS_PRODUCTION` | Dari dashboard DOKU → Settings → Account → API Keys (boleh kosong dulu). Key dari sandbox.doku.com + `false`; key dari dashboard production + `true`. Jangan dicampur |
-| `CHECKOUT_SUCCESS_URL` | Halaman frontend setelah bayar (HTTPS) |
+| `CHECKOUT_SUCCESS_URL` | Halaman hasil bayar frontend (HTTPS), mis. `https://tokoanda.com/pembayaran` |
 
 Aturan file: tanpa `$`, spasi, atau tanda kutip di nilai, dan komentar di baris sendiri.
 
