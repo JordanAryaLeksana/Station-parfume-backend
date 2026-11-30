@@ -2354,6 +2354,7 @@ components:
           - PAID
           - PROCESSING
           - SHIPPED
+          - RETURNED
           - COMPLETED
           - CANCELLED
           - EXPIRED
@@ -2364,12 +2365,35 @@ components:
         shipping_fee:
           type: integer
           format: int64
-          description: Ongkir ditanggung toko → 0
+          description: Ongkir tidak ditagih lewat DOKU → 0 (dibayar ke kurir saat tiba, gratis, atau ambil di toko)
         total:
           type: integer
           format: int64
         total_quantity:
           type: integer
+        delivery_method:
+          type: string
+          enum:
+          - courier
+          - pickup
+          description: courier = dikirim ke alamat; pickup = ambil di toko
+        courier:
+          type: string
+          description: Kode kurir (wahana, jnt, jne, kurir_toko); dipilih saat checkout, bisa diganti staf saat mengirim
+        shipping_payment:
+          type: string
+          enum:
+          - cod
+          - free
+          - paid
+          description: cod = ongkir dibayar ke kurir saat paket tiba; free = ditanggung toko; paid = ongkir kirim ulang sudah dibayar lewat WhatsApp
+        cod_agreed_at:
+          type: string
+          format: date-time
+          description: Waktu pembeli menyetujui ongkir COD
+        tracking_number:
+          type: string
+          description: Nomor resi
         recipient_name:
           type: string
         recipient_phone:
@@ -2389,7 +2413,13 @@ components:
         paid_at:
           type: string
           format: date-time
+        processed_at:
+          type: string
+          format: date-time
         shipped_at:
+          type: string
+          format: date-time
+        returned_at:
           type: string
           format: date-time
         completed_at:
@@ -2400,6 +2430,13 @@ components:
           format: date-time
         cancel_reason:
           type: string
+        refunded_at:
+          type: string
+          format: date-time
+        refund_amount:
+          type: integer
+          format: int64
+          description: Dana yang dikembalikan (manual), bisa kurang dari total
         expires_at:
           type: string
           format: date-time
@@ -2427,6 +2464,7 @@ components:
       - shipping_fee
       - total
       - total_quantity
+      - delivery_method
       - recipient_name
       - recipient_phone
       - shipping_province

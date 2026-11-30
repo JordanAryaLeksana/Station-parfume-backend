@@ -56,10 +56,13 @@ func Checkout(userID uint, input *models.CheckoutRequestDTO) (*repository.Order,
 			return fmt.Errorf("%w: keranjang kosong", ErrValidation)
 		}
 		expires := time.Now().Add(PaymentWindow)
+		shippingPayment := repository.ShippingPaymentFree
 		order := repository.Order{
 			OrderNo:          newOrderNo(),
 			UserID:           userID,
 			Status:           repository.OrderPendingPayment,
+			DeliveryMethod:   repository.DeliveryCourier,
+			ShippingPayment:  &shippingPayment,
 			RecipientName:    input.RecipientName,
 			RecipientPhone:   input.RecipientPhone,
 			ShippingProvince: input.Province,
@@ -86,7 +89,7 @@ func Checkout(userID uint, input *models.CheckoutRequestDTO) (*repository.Order,
 			order.Subtotal += item.Subtotal
 			order.TotalQuantity += it.Quantity
 		}
-		order.Total = order.Subtotal + order.ShippingFee // ongkir ditanggung toko → 0
+		order.Total = order.Subtotal + order.ShippingFee
 
 		if err := tx.Create(&order).Error; err != nil {
 			return fmt.Errorf("failed to create order: %w", err)
@@ -260,7 +263,7 @@ func UpdateOrderStatus(orderID uint, role string, input *models.UpdateOrderStatu
 // admin lewat penyesuaian stok "return").
 // Harus dipanggil di dalam transaksi dengan order yang sudah di-lock.
 func ApplyStatus(tx *gorm.DB, order *repository.Order, to string, reason *string) error {
-	if !repository.CanOrderTransition(order.Status, to) {
+	if !repository.CanOrderTransition(order.DeliveryMethod, order.Status, to) {
 		return fmt.Errorf("%w: status %s → %s tidak diizinkan", ErrValidation, order.Status, to)
 	}
 	now := time.Now()
@@ -271,11 +274,20 @@ func ApplyStatus(tx *gorm.DB, order *repository.Order, to string, reason *string
 		if err := commitStock(tx, order, true); err != nil {
 			return err
 		}
+	case repository.OrderProcessing:
+		updates["processed_at"] = now
 	case repository.OrderShipped:
 		updates["shipped_at"] = now
+		if order.ProcessedAt == nil {
+			updates["processed_at"] = now
+		}
+	case repository.OrderReturned:
+		updates["returned_at"] = now
 	case repository.OrderCompleted:
 		updates["completed_at"] = now
 	case repository.OrderRefunded:
+		updates["refunded_at"] = now
+		updates["refund_amount"] = order.Total
 		// Uang dikembalikan manual lewat dashboard DOKU; catatan pembayarannya ikut ditandai.
 		if err := tx.Model(&repository.Payment{}).Where("order_id = ? AND status = ?", order.ID, repository.PaymentPaid).
 			Update("status", repository.PaymentRefunded).Error; err != nil {
