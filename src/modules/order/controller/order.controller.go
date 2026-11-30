@@ -33,6 +33,10 @@ func CheckoutHandler(c *gin.Context) {
 	response.Created(c, "Order created successfully", order)
 }
 
+func ShippingOptionsHandler(c *gin.Context) {
+	response.OK(c, "Shipping options retrieved successfully", services.GetShippingInfo())
+}
+
 func GetMyOrdersHandler(c *gin.Context) {
 	userID, ok := currentUser(c)
 	if !ok {
@@ -130,6 +134,8 @@ func writeError(c *gin.Context, err error) {
 		httperror.BadRequestError(c, err.Error())
 	case errors.Is(err, services.ErrForbidden):
 		httperror.ForbiddenError(c, err.Error())
+	case errors.Is(err, services.ErrConflict):
+		httperror.ConflictError(c, err.Error())
 	default:
 		httperror.InternalServerError(c, "Internal server error")
 	}

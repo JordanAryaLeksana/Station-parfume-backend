@@ -129,8 +129,8 @@ func TestCatalogAndCheckout(t *testing.T) {
 	check(t, "produk umum: stok dihitung (0), in_stock false", num(bs["available"]) == 0 && bs["in_stock"] == false, j(bs))
 
 	buyer := registerBuyer(t, "pembeli@test.local")
-	check(t, "checkout keranjang kosong → 400", call(t, "POST", "/api/v1/orders", buyer, map[string]any{"recipient_name": "A",
-		"recipient_phone": "08", "province": "P", "city": "C", "district": "D", "postal_code": "1", "address": "J"}).Status == 400)
+	check(t, "checkout keranjang kosong → 400", call(t, "POST", "/api/v1/orders", buyer, map[string]any{"delivery_method": "pickup",
+		"recipient_name": "A", "recipient_phone": "081234567890"}).Status == 400)
 	r = call(t, "POST", "/api/v1/cart/items", buyer, map[string]any{"variant_id": dgID, "quantity": 50})
 	items := r.Data()["items"].([]any)
 	check(t, "parfum: tambah 50 pcs tanpa batas stok (stock null)", r.Status == 200 && items[0].(map[string]any)["stock"] == nil, r.Status)
@@ -143,7 +143,8 @@ func TestCatalogAndCheckout(t *testing.T) {
 	check(t, "tambah 3 botol spray", call(t, "POST", "/api/v1/cart/items", buyer, map[string]any{"variant_id": bsID, "quantity": 3}).Status == 200)
 	r = call(t, "GET", "/api/v1/cart/", buyer, nil) // garis miring di akhir tetap dilayani
 	check(t, "keranjang: 2 × 95.000 + 3 × 5.000 = 205.000", r.Status == 200 && num(r.Data()["total_price"]) == 205000, r.Status, string(r.Raw))
-	addr := map[string]any{"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": "Jawa Barat", "city": "Karawang",
+	addr := map[string]any{"delivery_method": "courier", "courier": "jnt", "cod_terms_accepted": true,
+		"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": "Jawa Barat", "city": "Karawang",
 		"district": "Telukjambe", "postal_code": "41361", "address": "Jl. Contoh 1"}
 	r = call(t, "POST", "/api/v1/orders", buyer, addr)
 	b := string(r.Raw)

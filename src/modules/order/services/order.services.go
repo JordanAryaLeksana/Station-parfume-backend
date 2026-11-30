@@ -25,6 +25,7 @@ var (
 	ErrNotFound   = errors.New("not found")
 	ErrValidation = errors.New("validation error")
 	ErrForbidden  = errors.New("forbidden")
+	ErrConflict   = errors.New("conflict")
 )
 
 // PaymentWindow: batas waktu bayar setelah checkout. Lewat dari ini order
@@ -35,13 +36,53 @@ const PaymentWindow = 24 * time.Hour
 // satu transaksi: harga & nama disalin (snapshot), stok di-RESERVE (belum
 // dipotong; dipotong saat PAID), keranjang dikosongkan.
 func Checkout(userID uint, input *models.CheckoutRequestDTO) (*repository.Order, error) {
+	input.Normalize()
 	if err := validate.Struct(input); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	phone, ok := NormalizePhone(input.RecipientPhone)
+	if !ok {
+		return nil, fmt.Errorf("%w: nomor WhatsApp penerima tidak valid", ErrValidation)
+	}
+	now := time.Now()
+	expires := now.Add(PaymentWindow)
+	order := repository.Order{
+		OrderNo:        newOrderNo(),
+		UserID:         userID,
+		Status:         repository.OrderPendingPayment,
+		DeliveryMethod: input.DeliveryMethod,
+		RecipientName:  input.RecipientName,
+		RecipientPhone: phone,
+		BuyerNote:      input.BuyerNote,
+		ExpiresAt:      &expires,
+	}
+	if input.DeliveryMethod == repository.DeliveryCourier {
+		province, ok := CanonicalProvince(input.Province)
+		if !ok {
+			return nil, fmt.Errorf("%w: provinsi %q tidak dikenal", ErrValidation, input.Province)
+		}
+		option, ok := FindShippingOption(input.Courier)
+		if !ok {
+			return nil, fmt.Errorf("%w: kurir %q tidak tersedia", ErrValidation, input.Courier)
+		}
+		if !option.Serves(province, input.City) {
+			return nil, fmt.Errorf("%w: %s tidak melayani alamat ini", ErrValidation, option.Name)
+		}
+		if option.Payment == repository.ShippingPaymentCOD {
+			if !input.CodTermsAccepted {
+				return nil, fmt.Errorf("%w: setujui dulu ongkir dibayar ke kurir saat paket tiba", ErrValidation)
+			}
+			order.CodAgreedAt = &now
+		}
+		courier, payment := option.Courier, option.Payment
+		order.Courier, order.ShippingPayment = &courier, &payment
+		order.ShippingProvince, order.ShippingCity, order.ShippingDistrict = province, input.City, input.District
+		order.ShippingPostal, order.ShippingAddress = input.PostalCode, input.Address
 	}
 	var orderID uint
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		var cart repository.Cart
-		if err := tx.Where("user_id = ?", userID).First(&cart).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("user_id = ?", userID).First(&cart).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return fmt.Errorf("%w: keranjang kosong", ErrValidation)
 			}
@@ -54,24 +95,6 @@ func Checkout(userID uint, input *models.CheckoutRequestDTO) (*repository.Order,
 		}
 		if len(items) == 0 {
 			return fmt.Errorf("%w: keranjang kosong", ErrValidation)
-		}
-		expires := time.Now().Add(PaymentWindow)
-		shippingPayment := repository.ShippingPaymentFree
-		order := repository.Order{
-			OrderNo:          newOrderNo(),
-			UserID:           userID,
-			Status:           repository.OrderPendingPayment,
-			DeliveryMethod:   repository.DeliveryCourier,
-			ShippingPayment:  &shippingPayment,
-			RecipientName:    input.RecipientName,
-			RecipientPhone:   input.RecipientPhone,
-			ShippingProvince: input.Province,
-			ShippingCity:     input.City,
-			ShippingDistrict: input.District,
-			ShippingPostal:   input.PostalCode,
-			ShippingAddress:  input.Address,
-			BuyerNote:        input.BuyerNote,
-			ExpiresAt:        &expires,
 		}
 		for _, it := range items {
 			v := it.Variant
@@ -90,11 +113,18 @@ func Checkout(userID uint, input *models.CheckoutRequestDTO) (*repository.Order,
 			order.TotalQuantity += it.Quantity
 		}
 		order.Total = order.Subtotal + order.ShippingFee
+		if input.ExpectedTotal != nil && *input.ExpectedTotal != order.Total {
+			return fmt.Errorf("%w: total berubah menjadi %d, cek lagi isi tas", ErrConflict, order.Total)
+		}
 
 		if err := tx.Create(&order).Error; err != nil {
 			return fmt.Errorf("failed to create order: %w", err)
 		}
-		if err := tx.Where("cart_id = ?", cart.ID).Delete(&repository.CartItem{}).Error; err != nil {
+		itemIDs := make([]uint, len(items))
+		for i, it := range items {
+			itemIDs[i] = it.ID
+		}
+		if err := tx.Where("cart_id = ? AND id IN ?", cart.ID, itemIDs).Delete(&repository.CartItem{}).Error; err != nil {
 			return fmt.Errorf("failed to clear cart: %w", err)
 		}
 		orderID = order.ID

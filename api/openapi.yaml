@@ -1057,7 +1057,7 @@ paths:
       - Pesanan
       summary: Checkout seluruh isi keranjang
       operationId: post_api_v1_orders
-      description: Harga & nama disalin ke order; stok produk umum di-reserve; keranjang dikosongkan. Batas bayar 24 jam.
+      description: Harga & nama disalin ke order; stok produk umum di-reserve; item tas yang disalin dihapus. Batas bayar 24 jam. Ongkir tidak lewat DOKU (COD ke kurir, gratis, atau ambil di toko).
       security:
       - bearerAuth: []
       requestBody:
@@ -1077,6 +1077,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/DefaultError'
     get:
@@ -1335,6 +1337,25 @@ paths:
                 $ref: '#/components/schemas/ProductDetailEnvelope'
         '404':
           $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/shipping/options:
+    get:
+      tags:
+      - Pesanan
+      summary: Daftar provinsi dan pilihan kirim per wilayah
+      operationId: get_api_v1_shipping_options
+      description: |-
+        Frontend menyaring pilihan kirim dari data ini; server mengecek ulang saat checkout.
+        `regions` kosong = semua wilayah. `cities` = kata kunci nama kota (huruf kecil, dicocokkan "mengandung").
+      security: []
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ShippingInfoEnvelope'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/sizes:
@@ -2080,33 +2101,49 @@ components:
     CheckoutRequest:
       type: object
       properties:
+        delivery_method:
+          type: string
+          enum:
+          - courier
+          - pickup
+          description: courier = dikirim ke alamat; pickup = ambil di toko (alamat tidak perlu)
+        courier:
+          type: string
+          description: Wajib untuk courier. Kode dari GET /shipping/options (wahana, jnt, jne, kurir_toko); harus melayani provinsi/kota tujuan
         recipient_name:
           type: string
         recipient_phone:
           type: string
+          description: Nomor WhatsApp penerima. Disimpan dalam bentuk 08…
         province:
           type: string
+          description: Wajib untuk courier. Salah satu nama provinsi dari GET /shipping/options
         city:
           type: string
+          description: Wajib untuk courier
         district:
           type: string
-          description: Kecamatan
+          description: Kecamatan. Wajib untuk courier
         postal_code:
           type: string
+          description: Wajib untuk courier, 5 angka
         address:
           type: string
-          description: Jalan, nomor rumah, patokan
+          description: Wajib untuk courier. Jalan, nomor rumah, patokan
         buyer_note:
           type: string
           description: Pesan untuk penjual
+        cod_terms_accepted:
+          type: boolean
+          description: Wajib true kalau kurir yang dipilih memakai ongkir COD (J&T/JNE)
+        expected_total:
+          type: integer
+          format: int64
+          description: Total yang dilihat pembeli. Kalau beda dengan total sekarang → 409, isi tas tetap
       required:
+      - delivery_method
       - recipient_name
       - recipient_phone
-      - province
-      - city
-      - district
-      - postal_code
-      - address
     CreatedCount:
       type: object
       properties:
@@ -3397,6 +3434,71 @@ components:
           type: integer
           format: int64
           description: 0 = hapus tarif
+    ShippingRegion:
+      type: object
+      properties:
+        province:
+          type: string
+        cities:
+          type: array
+          items:
+            type: string
+      required:
+      - province
+      additionalProperties: false
+    ShippingOption:
+      type: object
+      properties:
+        courier:
+          type: string
+          example: jnt
+        name:
+          type: string
+          example: J&T Express
+        payment:
+          type: string
+          enum:
+          - cod
+          - free
+          description: cod = ongkir dibayar ke kurir saat paket tiba; free = ditanggung toko
+        needs_resi:
+          type: boolean
+        regions:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShippingRegion'
+      required:
+      - courier
+      - name
+      - payment
+      - needs_resi
+      additionalProperties: false
+    ShippingInfo:
+      type: object
+      properties:
+        provinces:
+          type: array
+          items:
+            type: string
+        options:
+          type: array
+          items:
+            $ref: '#/components/schemas/ShippingOption'
+      required:
+      - provinces
+      - options
+      additionalProperties: false
+    ShippingInfoEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/ShippingInfo'
+      required:
+      - message
+      - data
+      additionalProperties: false
     Size:
       type: object
       properties:

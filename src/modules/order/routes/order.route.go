@@ -11,6 +11,8 @@ import (
 // RegisterOrderRoutes: order milik user di token; /orders/:id/status khusus admin.
 // Aman didaftarkan karena middleware auth/role sekarang memanggil Abort.
 func RegisterOrderRoutes(rg *gin.RouterGroup) {
+	rg.GET("/shipping/options", controller.ShippingOptionsHandler)
+
 	orderGroup := rg.Group("/orders", authMiddleware.AuthMiddleware(os.Getenv("JWT_SECRET")))
 	{
 		orderGroup.POST("", controller.CheckoutHandler) // checkout dari keranjang

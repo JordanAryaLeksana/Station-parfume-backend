@@ -34,7 +34,8 @@ func TestPaymentsAndRoles(t *testing.T) {
 	bs := scalar[uint](t, "select v.id from variants v join products p on p.id = v.product_id where p.code = 'botol-spray' order by v.id limit 1")
 	call(t, "POST", "/api/v1/admin/inventory/adjustments", owner, map[string]any{"adjustments": []map[string]any{{"variant_id": bs, "mode": "set", "quantity": 5}}})
 	stock := func(col string) int { return scalar[int](t, "select "+col+" from variants where id = ?", bs) }
-	addr := map[string]any{"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": "Jawa Barat", "city": "Karawang",
+	addr := map[string]any{"delivery_method": "courier", "courier": "jnt", "cod_terms_accepted": true,
+		"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": "Jawa Barat", "city": "Karawang",
 		"district": "Telukjambe", "postal_code": "41361", "address": "Jl. Contoh 1"}
 	checkout := func(items map[uint]int) uint {
 		t.Helper()

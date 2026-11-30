@@ -3,12 +3,132 @@
 package integration
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"maps"
+	"net/http"
+	"slices"
+	"sync"
 	"testing"
 
 	"backend/migrations"
 	"backend/src/config"
 )
+
+func with(m map[string]any, kv ...any) map[string]any {
+	c := maps.Clone(m)
+	for i := 0; i+1 < len(kv); i += 2 {
+		c[kv[i].(string)] = kv[i+1]
+	}
+	return c
+}
+
+func without(m map[string]any, keys ...string) map[string]any {
+	c := maps.Clone(m)
+	for _, k := range keys {
+		delete(c, k)
+	}
+	return c
+}
+
+func courierBody(code, province, city string) map[string]any {
+	return map[string]any{"delivery_method": "courier", "courier": code, "cod_terms_accepted": true,
+		"recipient_name": "Pembeli", "recipient_phone": "081234567890", "province": province, "city": city,
+		"district": "Kecamatan", "postal_code": "12345", "address": "Jl. Uji 1"}
+}
+
+func TestCheckoutDelivery(t *testing.T) {
+	resetData(t)
+	buyer := registerBuyer(t, "checkout@test.local")
+	lav := scalar[uint](t, "select id from variants where code = 'lavender-30-murni'")
+	addToBag := func(q int) {
+		t.Helper()
+		if r := call(t, "POST", "/api/v1/cart/items", buyer, map[string]any{"variant_id": lav, "quantity": q}); r.Status != 200 {
+			t.Fatalf("keranjang: %d %s", r.Status, r.Raw)
+		}
+	}
+	inBag := func() int {
+		return scalar[int](t, `select coalesce(sum(ci.quantity), 0) from cart_items ci join carts c on c.id = ci.cart_id
+			join users u on u.id = c.user_id where u.email = 'checkout@test.local'`)
+	}
+	orders := func() int { return scalar[int](t, "select count(*) from orders") }
+	post := func(body map[string]any) resp { return call(t, "POST", "/api/v1/orders", buyer, body) }
+
+	r := call(t, "GET", "/api/v1/shipping/options", "", nil)
+	check(t, "pilihan kirim publik: 38 provinsi, 4 kurir", r.Status == 200 &&
+		len(asList(r.Data()["provinces"])) == 38 && len(asList(r.Data()["options"])) == 4, r.Status, string(r.Raw))
+
+	addToBag(1)
+	bandung := courierBody("jne", "Jawa Barat", "Bandung")
+	check(t, "J&T tanpa setuju COD → 400, tas tetap",
+		post(with(courierBody("jnt", "Jawa Barat", "Bandung"), "cod_terms_accepted", false)).Status == 400 && inBag() == 1)
+	check(t, "kirim tanpa alamat → 400", post(without(bandung, "address")).Status == 400)
+	check(t, "kirim tanpa kurir → 400", post(without(bandung, "courier")).Status == 400)
+	check(t, "kode pos bukan 5 angka → 400", post(with(bandung, "postal_code", "1234")).Status == 400)
+	check(t, "provinsi tidak dikenal → 400", post(courierBody("jne", "Jakarta Raya", "Jakarta")).Status == 400)
+	check(t, "Wahana ke Bandung → 400 (bukan wilayah gratis)", post(courierBody("wahana", "Jawa Barat", "Bandung")).Status == 400)
+	check(t, "Diantar toko ke Bekasi → 400 (khusus Karawang)", post(courierBody("kurir_toko", "Jawa Barat", "Bekasi")).Status == 400)
+	check(t, "kurir yang tidak dipakai toko → 400", post(courierBody("sicepat", "Jawa Barat", "Bandung")).Status == 400)
+	check(t, "nomor WA bukan HP → 400", post(with(bandung, "recipient_phone", "021-555-1234")).Status == 400)
+	check(t, "cara kirim tidak dikenal → 400", post(with(bandung, "delivery_method", "kapal")).Status == 400)
+	r = post(with(bandung, "expected_total", 1))
+	check(t, "total berubah → 409, tas tetap", r.Status == 409 && inBag() == 1, r.Status, string(r.Raw))
+	check(t, "belum ada pesanan dari percobaan gagal", orders() == 0)
+
+	r = post(map[string]any{"delivery_method": "pickup", "recipient_name": "Pembeli", "recipient_phone": "+62 812-3456-7890",
+		"address": "diabaikan", "province": "Bali", "courier": "jnt"})
+	d := r.Data()
+	check(t, "ambil di toko tanpa alamat → 201, alamat & kurir dikosongkan", r.Status == 201 && d["delivery_method"] == "pickup" &&
+		d["courier"] == nil && d["shipping_payment"] == nil && d["shipping_address"] == "" && d["shipping_province"] == "", r.Status, string(r.Raw))
+	check(t, "nomor WA dinormalkan ke 08…", d["recipient_phone"] == "081234567890", d["recipient_phone"])
+	check(t, "tas kosong setelah checkout", inBag() == 0)
+
+	addToBag(1)
+	r = post(courierBody("wahana", "Jawa Barat", "Kota Bekasi"))
+	d = r.Data()
+	check(t, "Wahana ke Bekasi → gratis ongkir, tanpa persetujuan COD", r.Status == 201 && d["courier"] == "wahana" &&
+		d["shipping_payment"] == "free" && d["cod_agreed_at"] == nil, string(r.Raw))
+
+	addToBag(1)
+	r = post(courierBody("jnt", "Papua", "Jayapura"))
+	d = r.Data()
+	check(t, "J&T ke Papua → ongkir COD + waktu setuju tercatat", r.Status == 201 && d["courier"] == "jnt" &&
+		d["shipping_payment"] == "cod" && d["cod_agreed_at"] != nil, string(r.Raw))
+
+	addToBag(1)
+	r = post(courierBody("kurir_toko", "jawa barat", "Kab. Karawang"))
+	d = r.Data()
+	check(t, "Diantar toko ke Karawang → gratis, nama provinsi dibakukan", r.Status == 201 && d["courier"] == "kurir_toko" &&
+		d["shipping_payment"] == "free" && d["shipping_province"] == "Jawa Barat", string(r.Raw))
+
+	addToBag(2)
+	bag := call(t, "GET", "/api/v1/cart", buyer, nil)
+	r = post(with(bandung, "expected_total", num(bag.Data()["total_price"])))
+	check(t, "expected_total cocok → 201", r.Status == 201, r.Status, string(r.Raw))
+
+	addToBag(1)
+	before := orders()
+	body, _ := json.Marshal(bandung)
+	codes := make([]int, 2)
+	var wg sync.WaitGroup
+	for i := range codes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			req, _ := http.NewRequest("POST", srv.URL+"/api/v1/orders", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer "+buyer)
+			if res, err := http.DefaultClient.Do(req); err == nil {
+				codes[i] = res.StatusCode
+				res.Body.Close()
+			}
+		}(i)
+	}
+	wg.Wait()
+	slices.Sort(codes)
+	check(t, "checkout bersamaan → tepat satu pesanan", slices.Equal(codes, []int{201, 400}) && orders() == before+1, codes)
+}
 
 func exec(t *testing.T, q string, args ...any) error {
 	t.Helper()
