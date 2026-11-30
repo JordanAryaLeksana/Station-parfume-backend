@@ -155,8 +155,8 @@ func TestCatalogAndCheckout(t *testing.T) {
 	check(t, "hanya botol spray yang di-reserve (3)", scalar[int](t, "select reserved from variants where id = ?", bsID) == 3 &&
 		scalar[int](t, "select stock + reserved from variants where id = ?", dgID) == 0)
 	check(t, "keranjang kosong setelah checkout", len(call(t, "GET", "/api/v1/cart", buyer, nil).Data()["items"].([]any)) == 0)
-	r = call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "PAID"})
-	check(t, "staf tidak bisa menandai lunas manual → 400", r.Status == 400, r.Status)
+	r = call(t, "GET", fmt.Sprintf("/api/v1/admin/orders/%v", oid), owner, nil)
+	check(t, "belum bayar: staf hanya bisa membatalkan, tidak bisa menandai lunas", strings.Join(strList(r.Data()["actions"]), ",") == "cancel", string(r.Raw))
 	// lunas lewat DOKU (palsu): bayar → transaksi lunas → notifikasi
 	call(t, "POST", fmt.Sprintf("/api/v1/orders/%v/pay", oid), buyer, nil)
 	payRef := scalar[string](t, "select reference_id::text from payments where order_id = ?", oid)
@@ -165,13 +165,13 @@ func TestCatalogAndCheckout(t *testing.T) {
 	check(t, "PAID: stok 4 → 1, reserved 0, 1 riwayat sale", r.Status == 200 && scalar[int](t, "select stock from variants where id = ?", bsID) == 1 &&
 		scalar[int](t, "select reserved from variants where id = ?", bsID) == 0 &&
 		scalar[int](t, "select count(*) from stock_movements where order_id = ?", oid) == 1, r.Status)
-	check(t, "status tidak boleh lompat (PAID → COMPLETED) → 409", call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "COMPLETED"}).Status == 409)
-	call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "PROCESSING"})
-	call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "SHIPPED"})
+	check(t, "status tidak boleh lompat (PAID → COMPLETED) → 409", call(t, "POST", fmt.Sprintf("/api/v1/admin/orders/%v/complete", oid), owner, nil).Status == 409)
+	call(t, "POST", fmt.Sprintf("/api/v1/admin/orders/%v/process", oid), owner, nil)
+	call(t, "POST", fmt.Sprintf("/api/v1/admin/orders/%v/ship", oid), owner, map[string]any{"courier": "jnt", "tracking_number": "JP0000000001"})
 	r = call(t, "GET", fmt.Sprintf("/api/v1/orders/%v", oid), buyer, nil)
 	check(t, "pembeli melihat pesanan SHIPPED + shipped_at", r.Status == 200 && r.Data()["status"] == "SHIPPED" && r.Data()["shipped_at"] != nil, r.Status)
 	check(t, "daftar pesanan pembeli", len(call(t, "GET", "/api/v1/orders", buyer, nil).List()) == 1)
-	check(t, "pembeli tidak bisa mengubah status → 403", call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), buyer, map[string]any{"status": "COMPLETED"}).Status == 403)
+	check(t, "pembeli tidak bisa mengubah status → 403", call(t, "POST", fmt.Sprintf("/api/v1/admin/orders/%v/complete", oid), buyer, nil).Status == 403)
 
 	r = call(t, "GET", fmt.Sprintf("/api/v1/admin/products/%d", bsProd), owner, nil)
 	av := findVariant(r.Data()["variants"].([]any), func(m map[string]any) bool { return uint(num(m["id"])) == bsID })

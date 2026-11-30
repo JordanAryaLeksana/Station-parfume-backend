@@ -5,7 +5,6 @@ import (
 	"backend/src/modules/order/models"
 	"backend/src/modules/order/services"
 	paymentservices "backend/src/modules/payment/services"
-	"backend/src/repository"
 	"backend/src/utils/response"
 	"errors"
 	"strconv"
@@ -82,28 +81,6 @@ func CancelOrderHandler(c *gin.Context) {
 	// Halaman DOKU Checkout yang masih pending ikut ditutup (best effort).
 	paymentservices.CancelOrderSessions(c.Request.Context(), orderID)
 	response.OK(c, "Order canceled successfully", nil)
-}
-
-func UpdateOrderStatusHandler(c *gin.Context) {
-	orderID, ok := parseID(c)
-	if !ok {
-		return
-	}
-	var input models.UpdateOrderStatusDTO
-	if err := c.ShouldBindJSON(&input); err != nil {
-		httperror.BadRequestError(c, "Invalid request body")
-		return
-	}
-	to, err := services.UpdateOrderStatus(orderID, c.GetString("role"), &input)
-	if err != nil {
-		writeError(c, err)
-		return
-	}
-	if to == repository.OrderCancelled {
-		// Sama seperti pembatalan oleh pembeli: halaman DOKU Checkout yang masih pending ditutup.
-		paymentservices.CancelOrderSessions(c.Request.Context(), orderID)
-	}
-	response.OK(c, "Order status updated successfully", nil)
 }
 
 func currentUser(c *gin.Context) (uint, bool) {

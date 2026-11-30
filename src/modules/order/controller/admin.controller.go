@@ -79,6 +79,7 @@ var (
 	AdminReturnOrderHandler    = staffHandler(true, services.ReturnOrder)
 	AdminCompleteOrderHandler  = staffHandler(true, services.CompleteOrder)
 	AdminChangeDeliveryHandler = staffHandler(false, services.ChangeToPickup)
+	AdminRefundOrderHandler    = staffHandler(false, services.RefundOrder)
 )
 
 func AdminCancelOrderHandler(c *gin.Context) {

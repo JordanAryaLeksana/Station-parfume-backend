@@ -65,6 +65,12 @@ type StaffCancelDTO struct {
 	Reason string `json:"reason" validate:"required,max=500"`
 }
 
+type RefundOrderDTO struct {
+	Amount  *int64 `json:"amount" validate:"required,min=0"`
+	Note    string `json:"note" validate:"required,max=500"`
+	Restock *bool  `json:"restock"`
+}
+
 type ChangeDeliveryDTO struct {
 	DeliveryMethod string  `json:"delivery_method" validate:"required,oneof=pickup"`
 	Note           *string `json:"note" validate:"omitempty,max=500"`

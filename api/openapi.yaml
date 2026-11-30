@@ -573,6 +573,47 @@ paths:
           $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/orders/{id}/refund:
+    post:
+      tags:
+      - Admin Pesanan
+      summary: Catat pengembalian dana
+      operationId: post_api_v1_admin_orders_id_refund
+      description: 'Pesanan yang sudah dibayar → REFUNDED. Uangnya dikembalikan manual (transfer); sistem hanya mencatat jumlah, alasan, dan siapa yang mencatat. `amount` 0 sampai total pesanan; untuk paket COD yang ditolak biasanya total dikurangi ongkir pergi-pulang. `restock` default `true` kalau barang belum dikirim atau sudah kembali (PAID, PROCESSING, RETURNED) dan `false` kalau SHIPPED/COMPLETED; stok yang kembali = jumlah yang benar-benar dipotong saat lunas. Pembayaran lunas ikut ditandai REFUNDED. Aksi yang sudah tidak berlaku dijawab 409. **Peran:** owner, admin.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        description: ID angka atau nomor pesanan
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundOrderRequest'
+      responses:
+        '200':
+          description: Pesanan sesudah aksi
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AdminOrderEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
   /api/v1/admin/products:
     get:
       tags:
@@ -1589,50 +1630,6 @@ paths:
           $ref: '#/components/responses/BadGateway'
         '503':
           $ref: '#/components/responses/ServiceUnavailable'
-        default:
-          $ref: '#/components/responses/DefaultError'
-  /api/v1/orders/{id}/status:
-    put:
-      tags:
-      - Pesanan
-      summary: Ubah status pesanan (staf)
-      operationId: put_api_v1_orders_id_status
-      description: |-
-        Transisi: PENDING_PAYMENT→CANCELLED, PAID→PROCESSING/REFUNDED, PROCESSING→SHIPPED/REFUNDED, SHIPPED→COMPLETED/REFUNDED. PAID & EXPIRED hanya dari sistem pembayaran. warehouse hanya PROCESSING/SHIPPED/COMPLETED; CANCELLED & REFUNDED hanya owner/admin (lainnya 403). Pembatalan juga menutup halaman DOKU Checkout yang masih pending; REFUNDED menandai pembayaran lunas sebagai REFUNDED (uang dikembalikan manual lewat dashboard DOKU).
-
-        **Peran:** owner, admin, warehouse.
-      security:
-      - bearerAuth: []
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: integer
-          minimum: 1
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/UpdateOrderStatusRequest'
-      responses:
-        '200':
-          description: Berhasil
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/EmptyEnvelope'
-        '400':
-          $ref: '#/components/responses/BadRequest'
-        '401':
-          $ref: '#/components/responses/Unauthorized'
-        '403':
-          $ref: '#/components/responses/Forbidden'
-        '404':
-          $ref: '#/components/responses/NotFound'
-        '409':
-          $ref: '#/components/responses/Conflict'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/products:
@@ -3104,6 +3101,24 @@ components:
           maxLength: 500
       required:
       - reason
+    RefundOrderRequest:
+      type: object
+      properties:
+        amount:
+          type: integer
+          format: int64
+          minimum: 0
+          description: Rupiah yang dikembalikan, 0 sampai total pesanan
+        note:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Alasan, mis. "COD ditolak, dipotong ongkir pergi-pulang"
+        restock:
+          type: boolean
+      required:
+      - amount
+      - note
     ChangeDeliveryRequest:
       type: object
       properties:
@@ -4485,23 +4500,6 @@ components:
           maximum: 999
       required:
       - quantity
-    UpdateOrderStatusRequest:
-      type: object
-      properties:
-        status:
-          type: string
-          description: PAID & EXPIRED hanya dari sistem pembayaran (ditolak 400)
-          enum:
-          - PROCESSING
-          - SHIPPED
-          - COMPLETED
-          - CANCELLED
-          - REFUNDED
-        reason:
-          type: string
-          description: Disimpan untuk CANCELLED
-      required:
-      - status
     UpdatedCount:
       type: object
       properties:

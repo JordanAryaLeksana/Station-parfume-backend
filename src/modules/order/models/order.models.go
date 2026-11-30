@@ -37,9 +37,3 @@ func (d *CheckoutRequestDTO) Normalize() {
 type CancelOrderDTO struct {
 	Reason *string `json:"reason"`
 }
-
-// UpdateOrderStatusDTO (admin). Status: PAID, PROCESSING, SHIPPED, COMPLETED, CANCELLED, EXPIRED, REFUNDED.
-type UpdateOrderStatusDTO struct {
-	Status string  `json:"status" validate:"required"`
-	Reason *string `json:"reason"`
-}

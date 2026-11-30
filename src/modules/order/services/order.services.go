@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -263,45 +262,6 @@ func CancelOrder(orderID, userID uint, reason *string) error {
 			return fmt.Errorf("%w: order dengan status %s tidak bisa dibatalkan", ErrValidation, order.Status)
 		}
 		return ApplyStatus(tx, order, repository.OrderCancelled, StatusOpts{ActorID: &userID, Reason: reason})
-	})
-}
-
-// staffStatusRoles: status yang boleh diset staf lewat PUT /orders/:id/status,
-// dan peran yang boleh. PAID & EXPIRED hanya dari sistem (DOKU / job
-// kedaluwarsa): menandai lunas manual memotong stok padahal link bayar DOKU
-// masih hidup → risiko pembayaran ganda.
-var staffStatusRoles = map[string][]string{
-	repository.OrderProcessing: {repository.RoleOwner, repository.RoleAdmin, repository.RoleWarehouse},
-	repository.OrderShipped:    {repository.RoleOwner, repository.RoleAdmin, repository.RoleWarehouse},
-	repository.OrderCompleted:  {repository.RoleOwner, repository.RoleAdmin, repository.RoleWarehouse},
-	repository.OrderCancelled:  {repository.RoleOwner, repository.RoleAdmin},
-	repository.OrderRefunded:   {repository.RoleOwner, repository.RoleAdmin},
-}
-
-// UpdateOrderStatus (staf): pindah status sesuai CanOrderTransition dan peran.
-// Mengembalikan status tujuan (huruf besar). Pembatalan oleh staf: pemanggil
-// (controller) wajib menutup halaman DOKU Checkout yang masih pending.
-func UpdateOrderStatus(orderID uint, role string, input *models.UpdateOrderStatusDTO) (string, error) {
-	if err := validate.Struct(input); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrValidation, err)
-	}
-	to := strings.ToUpper(strings.TrimSpace(input.Status))
-	if to == repository.OrderPaid || to == repository.OrderExpired {
-		return "", fmt.Errorf("%w: status %s hanya diubah otomatis oleh sistem pembayaran", ErrValidation, to)
-	}
-	roles, ok := staffStatusRoles[to]
-	if !ok {
-		return "", fmt.Errorf("%w: status %q tidak dikenal", ErrValidation, input.Status)
-	}
-	if !slices.Contains(roles, role) {
-		return "", fmt.Errorf("%w: peran %s tidak boleh mengubah status ke %s", ErrForbidden, role, to)
-	}
-	return to, config.DB.Transaction(func(tx *gorm.DB) error {
-		order, err := lockOrder(tx, orderID, nil)
-		if err != nil {
-			return err
-		}
-		return ApplyStatus(tx, order, to, StatusOpts{Reason: input.Reason})
 	})
 }
 

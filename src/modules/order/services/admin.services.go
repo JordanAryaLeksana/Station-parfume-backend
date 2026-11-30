@@ -376,6 +376,18 @@ func StaffCancelOrder(ref string, actorID uint, role string, in *models.StaffCan
 	})
 }
 
+func RefundOrder(ref string, actorID uint, role string, in *models.RefundOrderDTO) (*models.AdminOrder, error) {
+	in.Note = strings.TrimSpace(in.Note)
+	if err := validate.Struct(in); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
+	}
+	return staffAction(ref, role, ActionRefund, func(tx *gorm.DB, order *repository.Order) error {
+		return ApplyStatus(tx, order, repository.OrderRefunded, StatusOpts{
+			ActorID: &actorID, Note: &in.Note, RefundAmount: in.Amount, Restock: in.Restock,
+		})
+	})
+}
+
 func ChangeToPickup(ref string, actorID uint, role string, in *models.ChangeDeliveryDTO) (*models.AdminOrder, error) {
 	if err := validate.Struct(in); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)

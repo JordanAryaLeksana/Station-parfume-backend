@@ -259,7 +259,7 @@ func TestDuplicatePaymentAfterRefund(t *testing.T) {
 	fake.complete(ref2, 0)
 	notify(t, ref2, "SUCCESS", dokuSecret)
 	check(t, "P02 lunas → pesanan PAID", orderStatus() == "PAID" && payStatus(ref2) == "PAID", orderStatus())
-	r = call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o), owner, map[string]any{"status": "REFUNDED"})
+	r = refundAll(t, owner, o)
 	check(t, "pemilik mencatat dana kembali", r.Status == 200 && orderStatus() == "REFUNDED" && payStatus(ref2) == "REFUNDED", r.Status, string(r.Raw))
 
 	fake.complete(ref1, 0)
@@ -314,7 +314,7 @@ func TestOrderEventsAndRestock(t *testing.T) {
 	notify(t, ref1, "SUCCESS", dokuSecret)
 	check(t, "notifikasi DOKU dobel → tidak mengirim notifikasi lagi", rec.count("paid", no1) == 1, rec.events)
 
-	r := call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o1), owner, map[string]any{"status": "REFUNDED"})
+	r := refundAll(t, owner, o1)
 	check(t, "dana kembali dari PAID: stok kembali 3 → 5, jumlah = total, tercatat", r.Status == 200 && stock() == 5 &&
 		scalar[int64](t, "select refund_amount from orders where id = ?", o1) == scalar[int64](t, "select total from orders where id = ?", o1) &&
 		scalar[int](t, "select count(*) from stock_movements where order_id = ? and reason = 'return' and delta = 2", o1) == 1 &&
@@ -329,7 +329,7 @@ func TestOrderEventsAndRestock(t *testing.T) {
 	payOrder(o2)
 	check(t, "stok dipotong mentok di 0 (1 - 2)", stock() == 0 &&
 		scalar[int](t, "select sum(delta) from stock_movements where order_id = ?", o2) == -1, stock())
-	call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o2), owner, map[string]any{"status": "REFUNDED"})
+	refundAll(t, owner, o2)
 	check(t, "stok yang kembali = yang benar-benar dipotong (0 → 1, bukan 2)", stock() == 1, stock())
 
 	o3, no3 := newOrder(1)
@@ -376,6 +376,12 @@ func staffToken(t *testing.T, owner, role string) string {
 	}
 	a, _ := login(t, "/api/v1/auth/login/admin", email, buyerPassword)
 	return a
+}
+
+func refundAll(t *testing.T, token string, orderID uint) resp {
+	t.Helper()
+	total := scalar[int64](t, "select total from orders where id = ?", orderID)
+	return call(t, "POST", fmt.Sprintf("/api/v1/admin/orders/%d/refund", orderID), token, map[string]any{"amount": total, "note": "uji"})
 }
 
 func strList(v any) []string {
@@ -586,4 +592,69 @@ func TestAdminOrderActions(t *testing.T) {
 		fake.status(ref5) == "CANCELLED" && len(pays) == 1 && pays[0].(map[string]any)["status"] == "CANCELLED" &&
 		events(o5) == "created,cancelled", r.Status, string(r.Raw), reserved(), fake.status(ref5))
 	check(t, "batal dua kali → 409", act(owner, "POST", no5, "cancel", map[string]any{"reason": "stok habis"}).Status == 409)
+}
+
+func TestAdminRefund(t *testing.T) {
+	resetData(t)
+	owner := ownerToken(t)
+	gudang := staffToken(t, owner, "warehouse")
+	admin := staffToken(t, owner, "admin")
+	buyer := registerBuyer(t, "dana-kembali@test.local")
+	bs := scalar[uint](t, "select v.id from variants v join products p on p.id = v.product_id where p.code = 'botol-spray' order by v.id limit 1")
+	call(t, "POST", "/api/v1/admin/inventory/adjustments", owner, map[string]any{"adjustments": []map[string]any{{"variant_id": bs, "mode": "set", "quantity": 10}}})
+	stock := func() int { return scalar[int](t, "select stock from variants where id = ?", bs) }
+	refund := func(token, no string, body any) resp {
+		t.Helper()
+		return call(t, "POST", "/api/v1/admin/orders/"+no+"/refund", token, body)
+	}
+	staff := func(no, action string, body any) {
+		t.Helper()
+		if r := call(t, "POST", "/api/v1/admin/orders/"+no+"/"+action, gudang, body); r.Status != 200 {
+			t.Fatalf("%s %s: %d %s", action, no, r.Status, r.Raw)
+		}
+	}
+	newPaid := func(qty int) (uint, string, int64) {
+		t.Helper()
+		addToBag(t, buyer, bs, qty)
+		id, no := placeOrder(t, buyer, courierBody("jnt", "Jawa Barat", "Bandung"))
+		payAndConfirm(t, buyer, id)
+		return id, no, scalar[int64](t, "select total from orders where id = ?", id)
+	}
+	refundEvent := func(id uint, field string) string {
+		return scalar[string](t, "select coalesce(data->>'"+field+"', note) from order_events where order_id = ? and action = 'refunded'", id)
+	}
+
+	o1, no1, total1 := newPaid(2)
+	staff(no1, "ship", map[string]any{"courier": "jnt", "tracking_number": "JP5550001111"})
+	staff(no1, "return", map[string]any{"note": "COD ditolak"})
+	check(t, "stok terpotong 10 → 8", stock() == 8, stock())
+	check(t, "gudang tidak boleh mencatat dana kembali → 403", refund(gudang, no1, map[string]any{"amount": total1, "note": "x"}).Status == 403)
+	check(t, "tanpa jumlah → 400", refund(owner, no1, map[string]any{"note": "x"}).Status == 400)
+	check(t, "tanpa alasan → 400", refund(owner, no1, map[string]any{"amount": total1, "note": "  "}).Status == 400)
+	check(t, "jumlah negatif → 400", refund(owner, no1, map[string]any{"amount": -1, "note": "x"}).Status == 400)
+	check(t, "lebih dari total → 400 dan tidak ada yang berubah", refund(owner, no1, map[string]any{"amount": total1 + 1, "note": "x"}).Status == 400 &&
+		scalar[string](t, "select status from orders where id = ?", o1) == "RETURNED" && stock() == 8)
+	r := refund(admin, no1, map[string]any{"amount": total1 - 3000, "note": "COD ditolak, dipotong ongkir pergi-pulang"})
+	d := r.Data()
+	pays := asList(d["payments"])
+	check(t, "admin mencatat dana kembali sebagian dari RETURNED: jumlah tersimpan, stok kembali 8 → 10, pembayaran REFUNDED", r.Status == 200 &&
+		d["status"] == "REFUNDED" && num(d["refund_amount"]) == float64(total1-3000) && d["refunded_at"] != nil && stock() == 10 &&
+		len(pays) == 1 && pays[0].(map[string]any)["status"] == "REFUNDED" &&
+		refundEvent(o1, "refund_amount") == fmt.Sprint(total1-3000) && refundEvent(o1, "restock") == "true" &&
+		scalar[string](t, "select note from order_events where order_id = ? and action = 'refunded'", o1) == "COD ditolak, dipotong ongkir pergi-pulang",
+		string(r.Raw), stock())
+	check(t, "dana kembali dua kali → 409", refund(owner, no1, map[string]any{"amount": 0, "note": "x"}).Status == 409)
+
+	o2, no2, total2 := newPaid(1)
+	staff(no2, "ship", map[string]any{"courier": "jnt", "tracking_number": "JP5550002222"})
+	staff(no2, "complete", nil)
+	before := stock()
+	r = refund(owner, no2, map[string]any{"amount": total2, "note": "barang rusak saat tiba"})
+	check(t, "dana kembali dari COMPLETED: stok tidak kembali secara default", r.Status == 200 && stock() == before &&
+		refundEvent(o2, "restock") == "false", r.Status, stock(), before)
+
+	o3, no3, total3 := newPaid(1)
+	before = stock()
+	r = refund(owner, no3, map[string]any{"amount": total3, "note": "barang ternyata tidak ada", "restock": false})
+	check(t, "restock false dari PAID: stok tetap", r.Status == 200 && stock() == before && refundEvent(o3, "restock") == "false", r.Status, stock(), before)
 }
