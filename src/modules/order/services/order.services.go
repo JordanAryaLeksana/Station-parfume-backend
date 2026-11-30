@@ -6,6 +6,7 @@ import (
 	cartservices "backend/src/modules/cart/services"
 	"backend/src/modules/order/models"
 	"backend/src/repository"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/google/uuid"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -119,6 +121,10 @@ func Checkout(userID uint, input *models.CheckoutRequestDTO) (*repository.Order,
 
 		if err := tx.Create(&order).Error; err != nil {
 			return fmt.Errorf("failed to create order: %w", err)
+		}
+		status := order.Status
+		if err := RecordEvent(tx, order.ID, repository.EventCreated, nil, &status, &userID, nil, nil); err != nil {
+			return err
 		}
 		itemIDs := make([]uint, len(items))
 		for i, it := range items {
@@ -243,7 +249,7 @@ func CancelOrder(orderID, userID uint, reason *string) error {
 		if order.Status != repository.OrderPendingPayment {
 			return fmt.Errorf("%w: order dengan status %s tidak bisa dibatalkan", ErrValidation, order.Status)
 		}
-		return ApplyStatus(tx, order, repository.OrderCancelled, reason)
+		return ApplyStatus(tx, order, repository.OrderCancelled, StatusOpts{ActorID: &userID, Reason: reason})
 	})
 }
 
@@ -282,22 +288,51 @@ func UpdateOrderStatus(orderID uint, role string, input *models.UpdateOrderStatu
 		if err != nil {
 			return err
 		}
-		return ApplyStatus(tx, order, to, input.Reason)
+		return ApplyStatus(tx, order, to, StatusOpts{Reason: input.Reason})
 	})
 }
 
-// ApplyStatus memindahkan status order (hanya maju, lihat repository.CanOrderTransition)
-// dan mengisi timestamp terkait. Stok: PAID memotong stok yang di-reserve
-// (tercatat di stock_movements); CANCELLED/EXPIRED dari PENDING_PAYMENT
-// melepas reservasi. REFUNDED tidak mengubah stok (barang kembali dicatat
-// admin lewat penyesuaian stok "return").
+type StatusOpts struct {
+	ActorID      *uint
+	Reason       *string
+	Note         *string
+	Data         map[string]any
+	Extra        map[string]any
+	RefundAmount *int64
+	Restock      *bool
+}
+
+var statusEvents = map[string]string{
+	repository.OrderPaid:       repository.EventPaid,
+	repository.OrderProcessing: repository.EventProcessed,
+	repository.OrderShipped:    repository.EventShipped,
+	repository.OrderReturned:   repository.EventReturned,
+	repository.OrderCompleted:  repository.EventCompleted,
+	repository.OrderCancelled:  repository.EventCancelled,
+	repository.OrderExpired:    repository.EventExpired,
+	repository.OrderRefunded:   repository.EventRefunded,
+}
+
+// ApplyStatus memindahkan status order sesuai alur per cara kirim
+// (repository.CanOrderTransition), mengisi timestamp terkait, dan mencatat
+// riwayat di order_events. Stok: PAID memotong stok yang di-reserve;
+// CANCELLED/EXPIRED dari PENDING_PAYMENT melepas reservasi; REFUNDED
+// mengembalikan stok kalau barangnya ada di toko (lihat StatusOpts.Restock).
 // Harus dipanggil di dalam transaksi dengan order yang sudah di-lock.
-func ApplyStatus(tx *gorm.DB, order *repository.Order, to string, reason *string) error {
-	if !repository.CanOrderTransition(order.DeliveryMethod, order.Status, to) {
-		return fmt.Errorf("%w: status %s → %s tidak diizinkan", ErrValidation, order.Status, to)
+func ApplyStatus(tx *gorm.DB, order *repository.Order, to string, opts StatusOpts) error {
+	from := order.Status
+	if !repository.CanOrderTransition(order.DeliveryMethod, from, to) {
+		return fmt.Errorf("%w: status %s → %s tidak diizinkan", ErrConflict, from, to)
 	}
 	now := time.Now()
 	updates := map[string]any{"status": to}
+	for k, v := range opts.Extra {
+		updates[k] = v
+	}
+	data := map[string]any{}
+	for k, v := range opts.Data {
+		data[k] = v
+	}
 	switch to {
 	case repository.OrderPaid:
 		updates["paid_at"] = now
@@ -316,19 +351,36 @@ func ApplyStatus(tx *gorm.DB, order *repository.Order, to string, reason *string
 	case repository.OrderCompleted:
 		updates["completed_at"] = now
 	case repository.OrderRefunded:
+		amount := order.Total
+		if opts.RefundAmount != nil {
+			amount = *opts.RefundAmount
+		}
+		if amount < 0 || amount > order.Total {
+			return fmt.Errorf("%w: dana dikembalikan harus 0 sampai %d", ErrValidation, order.Total)
+		}
+		restock := from == repository.OrderPaid || from == repository.OrderProcessing || from == repository.OrderReturned
+		if opts.Restock != nil {
+			restock = *opts.Restock
+		}
+		if restock {
+			if err := returnStock(tx, order, opts.ActorID); err != nil {
+				return err
+			}
+		}
 		updates["refunded_at"] = now
-		updates["refund_amount"] = order.Total
-		// Uang dikembalikan manual lewat dashboard DOKU; catatan pembayarannya ikut ditandai.
+		updates["refund_amount"] = amount
+		data["refund_amount"], data["restock"] = amount, restock
+		// Uang dikembalikan manual lewat dashboard DOKU / transfer; catatan pembayarannya ikut ditandai.
 		if err := tx.Model(&repository.Payment{}).Where("order_id = ? AND status = ?", order.ID, repository.PaymentPaid).
 			Update("status", repository.PaymentRefunded).Error; err != nil {
 			return fmt.Errorf("failed to mark payment refunded: %w", err)
 		}
 	case repository.OrderCancelled, repository.OrderExpired:
 		updates["cancelled_at"] = now
-		if reason != nil {
-			updates["cancel_reason"] = *reason
+		if opts.Reason != nil {
+			updates["cancel_reason"] = *opts.Reason
 		}
-		if order.Status == repository.OrderPendingPayment {
+		if from == repository.OrderPendingPayment {
 			if err := releaseStock(tx, order); err != nil {
 				return err
 			}
@@ -338,6 +390,57 @@ func ApplyStatus(tx *gorm.DB, order *repository.Order, to string, reason *string
 		return fmt.Errorf("failed to update order status: %w", err)
 	}
 	order.Status = to
+	note := opts.Note
+	if note == nil {
+		note = opts.Reason
+	}
+	return RecordEvent(tx, order.ID, statusEvents[to], &from, &to, opts.ActorID, note, data)
+}
+
+func RecordEvent(tx *gorm.DB, orderID uint, action string, from, to *string, actorID *uint, note *string, data map[string]any) error {
+	e := repository.OrderEvent{OrderID: orderID, Action: action, StatusFrom: from, StatusTo: to, ActorUserID: actorID, Note: note}
+	if len(data) > 0 {
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return err
+		}
+		e.Data = datatypes.JSON(raw)
+	}
+	if err := tx.Create(&e).Error; err != nil {
+		return fmt.Errorf("failed to record order event: %w", err)
+	}
+	return nil
+}
+
+func returnStock(tx *gorm.DB, order *repository.Order, actorID *uint) error {
+	var rows []struct {
+		VariantID uint
+		Sold      int
+	}
+	if err := tx.Model(&repository.StockMovement{}).Select("variant_id, -SUM(delta) AS sold").
+		Where("order_id = ?", order.ID).Group("variant_id").Having("SUM(delta) < 0").Order("variant_id").
+		Scan(&rows).Error; err != nil {
+		return err
+	}
+	oid := order.ID
+	for _, r := range rows {
+		v, err := lockStock(tx, r.VariantID)
+		if err != nil {
+			return err
+		}
+		if v == nil {
+			continue
+		}
+		stock := v.Stock + r.Sold
+		if err := tx.Model(&repository.Variant{}).Where("id = ?", v.ID).
+			Updates(map[string]any{"stock": stock, "updated_at": gorm.Expr("now()")}).Error; err != nil {
+			return err
+		}
+		m := repository.StockMovement{VariantID: v.ID, Delta: r.Sold, StockAfter: stock, Reason: repository.MovementReturn, OrderID: &oid, UserID: actorID}
+		if err := tx.Create(&m).Error; err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -363,8 +466,9 @@ func ApplyLatePayment(tx *gorm.DB, order *repository.Order) error {
 	if err := tx.Model(order).Updates(map[string]any{"status": repository.OrderPaid, "paid_at": time.Now()}).Error; err != nil {
 		return fmt.Errorf("failed to update order status: %w", err)
 	}
-	order.Status = repository.OrderPaid
-	return nil
+	from, to := order.Status, repository.OrderPaid
+	order.Status = to
+	return RecordEvent(tx, order.ID, repository.EventLatePaid, &from, &to, nil, nil, nil)
 }
 
 // commitStock: order dibayar → stok dikurangi (dicatat sebagai "sale"). reserved
@@ -441,7 +545,7 @@ func ExpireOrder(orderID uint) (bool, error) {
 			return nil
 		}
 		expired = true
-		return ApplyStatus(tx, order, repository.OrderExpired, &reason)
+		return ApplyStatus(tx, order, repository.OrderExpired, StatusOpts{Reason: &reason})
 	})
 	return expired, err
 }

@@ -16,7 +16,44 @@ import (
 
 	"backend/migrations"
 	"backend/src/config"
+	notifypkg "backend/src/notify"
+	"backend/src/repository"
 )
+
+type notifyRecorder struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (r *notifyRecorder) add(kind string, o repository.Order) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, kind+":"+o.OrderNo)
+}
+
+func (r *notifyRecorder) OrderPaid(o repository.Order)           { r.add("paid", o) }
+func (r *notifyRecorder) OrderShipped(o repository.Order)        { r.add("shipped", o) }
+func (r *notifyRecorder) OrderReadyForPickup(o repository.Order) { r.add("ready", o) }
+func (r *notifyRecorder) OrderReturned(o repository.Order)       { r.add("returned", o) }
+
+func (r *notifyRecorder) count(kind, orderNo string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, e := range r.events {
+		if e == kind+":"+orderNo {
+			n++
+		}
+	}
+	return n
+}
+
+func useRecorder(t *testing.T) *notifyRecorder {
+	rec := &notifyRecorder{}
+	notifypkg.Use(rec)
+	t.Cleanup(func() { notifypkg.Use(notifypkg.LogNotifier{}) })
+	return rec
+}
 
 func with(m map[string]any, kv ...any) map[string]any {
 	c := maps.Clone(m)
@@ -231,4 +268,74 @@ func TestDuplicatePaymentAfterRefund(t *testing.T) {
 		payStatus(ref1) == "FAILED" && orderStatus() == "REFUNDED" &&
 		strings.Contains(scalar[string](t, "select failure_reason from payments where reference_id = ?", ref1), "ganda"),
 		r.Status, payStatus(ref1), orderStatus())
+}
+
+func TestOrderEventsAndRestock(t *testing.T) {
+	resetData(t)
+	rec := useRecorder(t)
+	owner := ownerToken(t)
+	buyer := registerBuyer(t, "riwayat@test.local")
+	buyerID := scalar[uint](t, "select id from users where email = 'riwayat@test.local'")
+	bs := scalar[uint](t, "select v.id from variants v join products p on p.id = v.product_id where p.code = 'botol-spray' order by v.id limit 1")
+	call(t, "POST", "/api/v1/admin/inventory/adjustments", owner, map[string]any{"adjustments": []map[string]any{{"variant_id": bs, "mode": "set", "quantity": 5}}})
+	stock := func() int { return scalar[int](t, "select stock from variants where id = ?", bs) }
+	newOrder := func(q int) (uint, string) {
+		t.Helper()
+		if r := call(t, "POST", "/api/v1/cart/items", buyer, map[string]any{"variant_id": bs, "quantity": q}); r.Status != 200 {
+			t.Fatalf("keranjang: %d %s", r.Status, r.Raw)
+		}
+		r := call(t, "POST", "/api/v1/orders", buyer, courierBody("jne", "Jawa Barat", "Bandung"))
+		if r.Status != 201 {
+			t.Fatalf("checkout: %d %s", r.Status, r.Raw)
+		}
+		return uint(num(r.Data()["id"])), r.Data()["order_no"].(string)
+	}
+	payOrder := func(o uint) string {
+		t.Helper()
+		r := call(t, "POST", fmt.Sprintf("/api/v1/orders/%d/pay", o), buyer, nil)
+		ref := r.Data()["reference_id"].(string)
+		fake.complete(ref, 0)
+		notify(t, ref, "SUCCESS", dokuSecret)
+		return ref
+	}
+	events := func(o uint) string {
+		return scalar[string](t, "select string_agg(action, ',' order by id) from order_events where order_id = ?", o)
+	}
+	status := func(o uint) string { return scalar[string](t, "select status from orders where id = ?", o) }
+
+	o1, no1 := newOrder(2)
+	check(t, "pesanan dibuat: riwayat 'created' oleh pembeli", events(o1) == "created" &&
+		scalar[uint](t, "select actor_user_id from order_events where order_id = ? and action = 'created'", o1) == buyerID, events(o1))
+	ref1 := payOrder(o1)
+	check(t, "lunas: stok 5 → 3, riwayat created,paid oleh sistem", status(o1) == "PAID" && stock() == 3 && events(o1) == "created,paid" &&
+		scalar[int](t, "select count(*) from order_events where order_id = ? and action = 'paid' and actor_user_id is null", o1) == 1,
+		status(o1), stock(), events(o1))
+	check(t, "notifikasi 'dibayar' terkirim sekali", rec.count("paid", no1) == 1, rec.events)
+	notify(t, ref1, "SUCCESS", dokuSecret)
+	check(t, "notifikasi DOKU dobel → tidak mengirim notifikasi lagi", rec.count("paid", no1) == 1, rec.events)
+
+	r := call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o1), owner, map[string]any{"status": "REFUNDED"})
+	check(t, "dana kembali dari PAID: stok kembali 3 → 5, jumlah = total, tercatat", r.Status == 200 && stock() == 5 &&
+		scalar[int64](t, "select refund_amount from orders where id = ?", o1) == scalar[int64](t, "select total from orders where id = ?", o1) &&
+		scalar[int](t, "select count(*) from stock_movements where order_id = ? and reason = 'return' and delta = 2", o1) == 1 &&
+		events(o1) == "created,paid,refunded" &&
+		scalar[string](t, "select data->>'restock' from order_events where order_id = ? and action = 'refunded'", o1) == "true",
+		r.Status, stock(), events(o1))
+
+	o2, _ := newOrder(2)
+	if err := exec(t, "update variants set stock = 1 where id = ?", bs); err != nil {
+		t.Fatal(err)
+	}
+	payOrder(o2)
+	check(t, "stok dipotong mentok di 0 (1 - 2)", stock() == 0 &&
+		scalar[int](t, "select sum(delta) from stock_movements where order_id = ?", o2) == -1, stock())
+	call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/status", o2), owner, map[string]any{"status": "REFUNDED"})
+	check(t, "stok yang kembali = yang benar-benar dipotong (0 → 1, bukan 2)", stock() == 1, stock())
+
+	o3, no3 := newOrder(1)
+	r = call(t, "PUT", fmt.Sprintf("/api/v1/orders/%d/cancel", o3), buyer, map[string]any{"reason": "salah pilih"})
+	check(t, "pembeli batal: riwayat 'cancelled' dengan alasan & pelaku", r.Status == 200 && events(o3) == "created,cancelled" &&
+		scalar[string](t, "select note from order_events where order_id = ? and action = 'cancelled'", o3) == "salah pilih" &&
+		scalar[uint](t, "select actor_user_id from order_events where order_id = ? and action = 'cancelled'", o3) == buyerID, events(o3))
+	check(t, "pesanan batal tidak mengirim notifikasi", rec.count("paid", no3) == 0)
 }

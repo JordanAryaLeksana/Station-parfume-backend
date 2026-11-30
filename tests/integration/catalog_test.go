@@ -165,7 +165,7 @@ func TestCatalogAndCheckout(t *testing.T) {
 	check(t, "PAID: stok 4 → 1, reserved 0, 1 riwayat sale", r.Status == 200 && scalar[int](t, "select stock from variants where id = ?", bsID) == 1 &&
 		scalar[int](t, "select reserved from variants where id = ?", bsID) == 0 &&
 		scalar[int](t, "select count(*) from stock_movements where order_id = ?", oid) == 1, r.Status)
-	check(t, "status tidak boleh lompat (PAID → COMPLETED) → 400", call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "COMPLETED"}).Status == 400)
+	check(t, "status tidak boleh lompat (PAID → COMPLETED) → 409", call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "COMPLETED"}).Status == 409)
 	call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "PROCESSING"})
 	call(t, "PUT", fmt.Sprintf("/api/v1/orders/%v/status", oid), owner, map[string]any{"status": "SHIPPED"})
 	r = call(t, "GET", fmt.Sprintf("/api/v1/orders/%v", oid), buyer, nil)

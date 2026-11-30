@@ -15,6 +15,7 @@ import (
 	orderservices "backend/src/modules/order/services"
 	"backend/src/modules/payment/doku"
 	"backend/src/modules/payment/models"
+	"backend/src/notify"
 	"backend/src/repository"
 	"context"
 	"encoding/json"
@@ -414,6 +415,7 @@ func syncTransaction(ctx context.Context, invoice string) (uint, string, error) 
 
 func applyStatus(invoice string, s *doku.Status) (uint, error) {
 	var paymentID uint
+	var paidOrder *repository.Order
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		var p repository.Payment
 		err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
@@ -439,7 +441,9 @@ func applyStatus(invoice string, s *doku.Status) (uint, error) {
 		}
 		switch {
 		case s.Paid():
-			return applyCompleted(tx, &p, s)
+			order, err := applyCompleted(tx, &p, s)
+			paidOrder = order
+			return err
 		case s.Expired():
 			return closePending(tx, &p, repository.PaymentExpired)
 		case s.TxStatus() == doku.StatusRefunded:
@@ -447,49 +451,60 @@ func applyStatus(invoice string, s *doku.Status) (uint, error) {
 		}
 		return nil // PENDING/FAILED/TIMEOUT/REDIRECT: belum ada perubahan
 	})
+	if err == nil && paidOrder != nil {
+		notify.StatusChanged(*paidOrder)
+	}
 	return paymentID, err
 }
 
-func applyCompleted(tx *gorm.DB, p *repository.Payment, s *doku.Status) error {
+func applyCompleted(tx *gorm.DB, p *repository.Payment, s *doku.Status) (*repository.Order, error) {
 	if p.Status == repository.PaymentPaid {
-		return nil // idempoten
+		return nil, nil // idempoten
 	}
 	amount, err := s.AmountRupiah()
 	if cur := strings.ToUpper(s.Order.Currency); err != nil || amount != p.Amount || (cur != "" && cur != "IDR") {
-		return markFailed(tx, p, fmt.Sprintf("nominal transaksi %s %s ≠ %d IDR", s.Order.Amount, s.Order.Currency, p.Amount))
+		return nil, markFailed(tx, p, fmt.Sprintf("nominal transaksi %s %s ≠ %d IDR", s.Order.Amount, s.Order.Currency, p.Amount))
 	}
 	order, err := orderservices.LockOrder(tx, p.OrderID, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var paidCount int64
 	if err := tx.Model(&repository.Payment{}).
 		Where("order_id = ? AND status IN ? AND id <> ?", p.OrderID, []string{repository.PaymentPaid, repository.PaymentRefunded}, p.ID).
 		Count(&paidCount).Error; err != nil {
-		return err
+		return nil, err
 	}
 	unpaid := order.Status == repository.OrderPendingPayment || order.Status == repository.OrderExpired || order.Status == repository.OrderCancelled
 	if paidCount > 0 || !unpaid {
-		return markFailed(tx, p, "pembayaran ganda untuk order yang sudah lunas — refund manual lewat dashboard DOKU")
+		reason := "pembayaran ganda untuk order yang sudah lunas — refund manual lewat dashboard DOKU"
+		if err := markFailed(tx, p, reason); err != nil {
+			return nil, err
+		}
+		data := map[string]any{"reference_id": p.ReferenceID, "amount": p.Amount}
+		return nil, orderservices.RecordEvent(tx, order.ID, repository.EventDuplicatePaid, nil, nil, nil, &reason, data)
 	}
 	now := time.Now()
 	if err := tx.Model(p).Updates(map[string]any{"status": repository.PaymentPaid, "paid_at": now, "failure_reason": nil}).Error; err != nil {
-		return err
+		return nil, err
 	}
 	switch order.Status {
 	case repository.OrderPendingPayment:
-		return orderservices.ApplyStatus(tx, order, repository.OrderPaid, nil)
+		if err := orderservices.ApplyStatus(tx, order, repository.OrderPaid, orderservices.StatusOpts{}); err != nil {
+			return nil, err
+		}
+		return order, nil
 	case repository.OrderExpired, repository.OrderCancelled:
 		// dibayar tepat saat/sesudah batas waktu: uang sudah masuk → order tetap diproses
 		prev := order.Status
 		if err := orderservices.ApplyLatePayment(tx, order); err != nil {
-			return err
+			return nil, err
 		}
 		// Jejaknya tetap terlihat di order: status PAID tapi cancelled_at/cancel_reason terisi.
 		log.Printf("pembayaran telat: order %s %s → PAID (payment %d)", order.OrderNo, prev, p.ID)
-		return nil
+		return order, nil
 	}
-	return nil
+	return nil, nil
 }
 
 func closePending(tx *gorm.DB, p *repository.Payment, status string) error {
