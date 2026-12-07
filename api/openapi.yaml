@@ -1722,7 +1722,7 @@ paths:
       - name: q
         in: query
         required: false
-        description: Cari di nama produk dan nama wangian
+        description: Cari di nama produk, nama wangian, dan inspired by
         schema:
           type: string
       responses:
@@ -3675,7 +3675,7 @@ components:
           - exclusive
         inspired_by:
           type: string
-          description: Selalu kosong di endpoint publik (merek hanya untuk admin), jadi key ini tidak pernah muncul.
+          description: Teks setelah "Inspired by" (hanya parfum). Tampil di website dan ikut pencarian; key ini tidak ada kalau kosong.
         audience:
           type: string
           description: Untuk siapa (hanya parfum)
@@ -3768,7 +3768,7 @@ components:
           - exclusive
         inspired_by:
           type: string
-          description: Selalu kosong di endpoint publik (merek hanya untuk admin), jadi key ini tidak pernah muncul.
+          description: Teks setelah "Inspired by" (hanya parfum). Tampil di website dan ikut pencarian; key ini tidak ada kalau kosong.
         audience:
           type: string
           description: Untuk siapa (hanya parfum)

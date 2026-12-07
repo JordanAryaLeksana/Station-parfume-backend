@@ -87,7 +87,7 @@ erDiagram
         varchar code "unik, stabil"
         varchar name "Lavender"
         varchar grade "regular|exclusive"
-        varchar inspired_by "hanya admin"
+        varchar inspired_by "tampil di website"
         varchar audience "pria|wanita|unisex"
         jsonb occasions "harian, kantor, ..., ibadah"
         varchar note_primary "13 label (CHECK)"

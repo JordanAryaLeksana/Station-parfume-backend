@@ -191,12 +191,25 @@ func TestLoadScentsRejectsBadData(t *testing.T) {
 	}
 }
 
-func TestInspiredByStaysInternal(t *testing.T) {
+func TestInspiredBy(t *testing.T) {
 	const h = "grade,group_code,group,category,note1,note2,tarif_murni,tarif_campur,ukuran,aktif,code,varian,image\n"
-	const legacy = "grade,group_code,group,category,inspired_by,note1,note2,tarif_murni,tarif_campur,ukuran,aktif,code,varian,image\n"
-	if _, err := LoadScents(strings.NewReader(legacy + "regular,a,A,K,,sweet,fruity,3000,1500,,,a,A,x\n")); err == nil ||
-		!strings.Contains(err.Error(), InspiredByFile) {
-		t.Fatalf("kolom inspired_by di wangian.csv harus ditolak: %v", err)
+	const withColumn = "grade,group_code,group,category,inspired_by,note1,note2,tarif_murni,tarif_campur,ukuran,aktif,code,varian,image\n"
+	rows, err := LoadScents(strings.NewReader(withColumn +
+		"regular,a,A,K,Merek Uji,sweet,fruity,3000,1500,,,a,A,x\n" +
+		"regular,b,B,K,,sweet,fruity,3000,1500,,,b,B,x\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, b := rows[0].InspiredBy, rows[1].InspiredBy; a == nil || *a != "Merek Uji" || b == nil || *b != "" {
+		t.Fatalf("kolom inspired_by: sel terisi = teksnya, sel kosong = dikosongkan; got %v, %v", a, b)
+	}
+	for name, body := range map[string]string{
+		"terlalu panjang": "regular,a,A,K," + strings.Repeat("x", 256) + ",sweet,fruity,3000,1500,,,a,A,x\n",
+		"grup beda":       "regular,a,A,K,Satu,sweet,fruity,3000,1500,,,a,A,x\nregular,a,A,K,Dua,sweet,fruity,3000,1500,,,a2,B,x\n",
+	} {
+		if _, err := LoadScents(strings.NewReader(withColumn + body)); err == nil {
+			t.Errorf("%s: harus error", name)
+		}
 	}
 
 	scents, err := LoadScents(strings.NewReader(h +
@@ -204,6 +217,9 @@ func TestInspiredByStaysInternal(t *testing.T) {
 		"regular,beta,Beta,K,sweet,fruity,3000,1500,,,beta,Beta,x\n"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if scents[0].InspiredBy != nil {
+		t.Fatalf("tanpa kolom inspired_by harus berarti tidak diubah: %v", *scents[0].InspiredBy)
 	}
 	brands, err := LoadInspiredBy(strings.NewReader("# internal\ncode,inspired_by\nalpha,Merek Uji\n"))
 	if err != nil {

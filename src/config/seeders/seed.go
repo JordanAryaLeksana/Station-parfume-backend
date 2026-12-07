@@ -291,7 +291,7 @@ func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeID
 					"grade": grade, "note_primary": n1, "note_secondary": n2,
 					"status": status, "sort_order": len(productIDs)}
 				if r.InspiredBy != nil {
-					fields["inspired_by"] = *r.InspiredBy
+					fields["inspired_by"] = strPtr(*r.InspiredBy)
 				}
 				if r.Audience != nil {
 					fields["audience"] = *r.Audience
@@ -307,8 +307,11 @@ func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeID
 			} else {
 				// Parfum diracik sendiri → stok tidak dihitung (TrackStock false), selalu tersedia.
 				p = repository.Product{CategoryID: catID, Kind: repository.ProductKindPerfume, Code: r.GroupCode, Name: r.Group, Slug: r.GroupCode,
-					Grade: &grade, InspiredBy: r.InspiredBy, Audience: r.Audience, Occasions: r.Occasions, NotePrimary: &n1, NoteSecondary: &n2,
+					Grade: &grade, Audience: r.Audience, Occasions: r.Occasions, NotePrimary: &n1, NoteSecondary: &n2,
 					Status: status, SortOrder: len(productIDs)}
+				if r.InspiredBy != nil {
+					p.InspiredBy = strPtr(*r.InspiredBy)
+				}
 				if r.Description != nil {
 					p.Description = *r.Description
 				}

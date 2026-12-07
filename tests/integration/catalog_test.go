@@ -53,17 +53,22 @@ func TestCatalogAndCheckout(t *testing.T) {
 	check(t, "produk tidak ada → 404", call(t, "GET", "/api/v1/products/tidak-ada", "", nil).Status == 404)
 
 	productPath := fmt.Sprintf("/api/v1/admin/products/%v", card["id"])
-	r = call(t, "PATCH", productPath, owner, map[string]any{"inspired_by": "Merek Rahasia Uji"})
-	check(t, "admin mengisi inspired_by", r.Status == 200 && r.Data()["inspired_by"] == "Merek Rahasia Uji", r.Status, string(r.Raw))
-	r = call(t, "GET", productPath, owner, nil)
-	check(t, "admin tetap melihat inspired_by", r.Status == 200 && r.Data()["inspired_by"] == "Merek Rahasia Uji", r.Status)
 	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
-	_, leaked := r.Data()["inspired_by"]
-	check(t, "detail publik tanpa inspired_by", r.Status == 200 && !leaked && !strings.Contains(string(r.Raw), "Merek Rahasia"), string(r.Raw))
-	r = call(t, "GET", "/api/v1/products?kind=perfume", "", nil)
-	check(t, "daftar publik tanpa inspired_by", r.Status == 200 && len(r.List()) > 0 && !strings.Contains(string(r.Raw), "inspired_by"), r.Status)
-	r = call(t, "GET", "/api/v1/products?q=rahasia", "", nil)
-	check(t, "cari nama merek → 0 hasil", r.Status == 200 && len(r.List()) == 0, j(r.List()))
+	_, shown := r.Data()["inspired_by"]
+	check(t, "inspired_by kosong: key tidak ada di detail publik", r.Status == 200 && !shown, string(r.Raw))
+	r = call(t, "PATCH", productPath, owner, map[string]any{"inspired_by": "Merek Acuan Uji"})
+	check(t, "admin mengisi inspired_by", r.Status == 200 && r.Data()["inspired_by"] == "Merek Acuan Uji", r.Status, string(r.Raw))
+	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
+	check(t, "detail publik menampilkan inspired_by", r.Status == 200 && r.Data()["inspired_by"] == "Merek Acuan Uji", string(r.Raw))
+	r = call(t, "GET", "/api/v1/products?q=acuan", "", nil)
+	found := findVariant(r.List(), func(m map[string]any) bool { return m["slug"] == "lavender" })
+	check(t, "cari teks inspired_by → produknya ketemu, kartu menampilkannya", r.Status == 200 && len(r.List()) == 1 &&
+		found != nil && found["inspired_by"] == "Merek Acuan Uji", j(r.List()))
+	r = call(t, "PATCH", productPath, owner, map[string]any{"inspired_by": ""})
+	check(t, "admin mengosongkan inspired_by", r.Status == 200, r.Status, string(r.Raw))
+	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
+	_, shown = r.Data()["inspired_by"]
+	check(t, "setelah dikosongkan, key hilang lagi dari detail publik", r.Status == 200 && !shown, string(r.Raw))
 
 	// ---------------- admin: produk parfum baru
 	check(t, "input produk tidak valid → 400", call(t, "POST", "/api/v1/admin/products", owner, map[string]any{"kind": "x", "category_id": catID, "name": "X"}).Status == 400)

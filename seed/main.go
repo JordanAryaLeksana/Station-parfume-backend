@@ -99,7 +99,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if brands == nil {
+	if brands == nil && (len(data.Scents) == 0 || data.Scents[0].InspiredBy == nil) {
 		fmt.Println("inspired_by di database tidak diubah")
 	}
 	if err := seeders.ApplyInspiredBy(data.Scents, brands); err != nil {
