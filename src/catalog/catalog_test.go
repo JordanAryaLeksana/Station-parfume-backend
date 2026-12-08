@@ -88,9 +88,16 @@ func TestPurchasable(t *testing.T) {
 	}
 	for name, mod := range cases {
 		v := mod(*ok)
-		if Purchasable(&v) {
-			t.Errorf("%s: tidak boleh bisa dibeli", name)
+		if Purchasable(&v) || Listed(&v) {
+			t.Errorf("%s: tidak boleh tampil atau bisa dibeli", name)
 		}
+	}
+	habis := *ok
+	bibit := *habis.Scent
+	bibit.OutOfStock = true
+	habis.Scent = &bibit
+	if !Listed(&habis) || Purchasable(&habis) {
+		t.Fatal("bibit habis: varian tetap tampil tetapi tidak boleh bisa dibeli")
 	}
 	// Ukuran khusus (mis. 10 ml, bukan default) boleh kalau tercantum di product_sizes.
 	v := *ok

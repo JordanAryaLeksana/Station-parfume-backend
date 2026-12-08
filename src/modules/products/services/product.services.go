@@ -43,7 +43,7 @@ func (f ProductFilter) validate() error {
 }
 
 // productQuery memuat produk aktif + yang dibutuhkan kartu/halaman produk.
-// Varian aktif ikut; yang harganya belum bisa dihitung disaring oleh sellable().
+// Varian aktif ikut; yang harganya belum bisa dihitung disaring oleh listed().
 func productQuery() *gorm.DB {
 	return config.DB.
 		Preload("Category").
@@ -89,7 +89,7 @@ func GetAllProducts(f ProductFilter) ([]models.ProductCard, error) {
 	out := make([]models.ProductCard, 0, len(products))
 	for _, p := range products {
 		// Produk yang belum punya varian berharga (admin belum isi harga) tidak tampil.
-		if len(sellable(p)) == 0 {
+		if len(listed(p)) == 0 {
 			continue
 		}
 		out = append(out, toCard(p))
@@ -107,7 +107,7 @@ func GetProduct(idOrSlug string) (*models.ProductDetail, error) {
 	}
 	var p repository.Product
 	err := q.First(&p).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && len(sellable(p)) == 0) {
+	if errors.Is(err, gorm.ErrRecordNotFound) || (err == nil && len(listed(p)) == 0) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
@@ -116,11 +116,11 @@ func GetProduct(idOrSlug string) (*models.ProductDetail, error) {
 	d := &models.ProductDetail{ProductCard: toCard(p), Description: p.Description, Images: p.Images,
 		ScentOptions: []repository.Scent{}, SizeOptions: []repository.Size{}, Concentrations: []string{}, Variants: []models.VariantView{}}
 	usedScent, usedSize, usedConc := map[uint]bool{}, map[uint]bool{}, map[string]bool{}
-	for _, v := range sellable(p) {
+	for _, v := range listed(p) {
 		price, _ := catalog.ListPrice(&v)
 		d.Variants = append(d.Variants, models.VariantView{ID: v.ID, ScentID: v.ScentID, SizeID: v.SizeID, Concentration: v.Concentration,
 			Label: v.Label, Name: v.DisplayName(), Code: v.Code, Price: price.Total, CompareAtPrice: v.CompareAtPrice,
-			InStock: catalog.HasStock(&v, 1), Available: catalog.StockOf(&v)})
+			InStock: catalog.Purchasable(&v) && catalog.HasStock(&v, 1), Available: catalog.StockOf(&v)})
 		if v.ScentID != nil {
 			usedScent[*v.ScentID] = true
 		}
@@ -132,7 +132,7 @@ func GetProduct(idOrSlug string) (*models.ProductDetail, error) {
 			usedConc[*v.Concentration] = true
 		}
 	}
-	// Pilihan hanya yang punya varian yang bisa dibeli; urutan tetap.
+	// Pilihan hanya yang punya varian yang tampil; urutan tetap.
 	for _, s := range p.Scents {
 		if usedScent[s.ID] {
 			d.ScentOptions = append(d.ScentOptions, s)
@@ -155,12 +155,12 @@ func GetSizes() ([]repository.Size, error) {
 	return sizes, nil
 }
 
-// sellable: varian yang tampil di website (lihat catalog.Purchasable).
-func sellable(p repository.Product) []repository.Variant {
+// listed: varian yang tampil di website (lihat catalog.Listed).
+func listed(p repository.Product) []repository.Variant {
 	out := make([]repository.Variant, 0, len(p.Variants))
 	for _, v := range p.Variants {
 		v.Product = &p
-		if catalog.Purchasable(&v) {
+		if catalog.Listed(&v) {
 			out = append(out, v)
 		}
 	}
@@ -185,7 +185,7 @@ func toCard(p repository.Product) models.ProductCard {
 	for _, s := range p.Scents {
 		c.Scents = append(c.Scents, s.Name)
 	}
-	for i, v := range sellable(p) {
+	for i, v := range listed(p) {
 		price, _ := catalog.ListPrice(&v)
 		if i == 0 || price.Total < c.PriceMin {
 			c.PriceMin = price.Total
@@ -193,7 +193,7 @@ func toCard(p repository.Product) models.ProductCard {
 		if price.Total > c.PriceMax {
 			c.PriceMax = price.Total
 		}
-		if catalog.HasStock(&v, 1) {
+		if catalog.Purchasable(&v) && catalog.HasStock(&v, 1) {
 			c.InStock = true
 		}
 	}

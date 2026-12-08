@@ -3,9 +3,14 @@
 package integration
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
+
+	"backend/migrations"
+	"backend/src/config"
+	"backend/src/config/seeders"
 )
 
 func findVariant(list []any, pred func(map[string]any) bool) map[string]any {
@@ -120,7 +125,36 @@ func TestCatalogAndCheckout(t *testing.T) {
 	r = call(t, "DELETE", fmt.Sprintf("/api/v1/admin/images/%v", img), owner, nil)
 	check(t, "hapus foto", r.Status == 200 && r.Data()["images"] == nil, r.Status)
 	sid := scalar[uint](t, "select id from scents where product_id = ?", pid)
-	r = call(t, "PATCH", fmt.Sprintf("/api/v1/admin/scents/%d", sid), owner, map[string]any{"is_active": false})
+	scentPath := fmt.Sprintf("/api/v1/admin/scents/%d", sid)
+	peminat := registerBuyer(t, "peminat@test.local")
+	check(t, "sebelum bibit habis: parfum bisa masuk keranjang", call(t, "POST", "/api/v1/cart/items", peminat,
+		map[string]any{"variant_id": v10["id"], "quantity": 1}).Status == 200)
+	r = call(t, "PATCH", scentPath, owner, map[string]any{"out_of_stock": true})
+	check(t, "tandai bibit habis → wangian tetap aktif", r.Status == 200 && r.Data()["out_of_stock"] == true && r.Data()["is_active"] == true, r.Status, string(r.Raw))
+	r = call(t, "GET", "/api/v1/products/uji-wangi", "", nil)
+	habis := findVariant(r.Data()["variants"].([]any), func(m map[string]any) bool { return num(m["id"]) == num(v10["id"]) })
+	check(t, "bibit habis: halaman produk tetap ada, pilihan dan harganya tetap, in_stock false", r.Status == 200 && r.Data()["in_stock"] == false &&
+		len(r.Data()["variants"].([]any)) == 2 && len(r.Data()["scent_options"].([]any)) == 1 &&
+		habis != nil && habis["in_stock"] == false && num(habis["price"]) == 24000, string(r.Raw))
+	r = call(t, "GET", "/api/v1/products?q=uji+wangi", "", nil)
+	kartu := findVariant(r.List(), func(m map[string]any) bool { return m["slug"] == "uji-wangi" })
+	check(t, "bibit habis: kartu tetap di daftar dengan in_stock false", kartu != nil && kartu["in_stock"] == false && num(kartu["price_min"]) > 0, j(r.List()))
+	check(t, "bibit habis: tidak bisa masuk keranjang", call(t, "POST", "/api/v1/cart/items", peminat,
+		map[string]any{"variant_id": v10["id"], "quantity": 1}).Status == 400)
+	r = call(t, "GET", "/api/v1/cart", peminat, nil)
+	check(t, "bibit habis: item di keranjang jadi tidak tersedia dan tidak dihitung", r.Status == 200 && len(r.Data()["items"].([]any)) == 1 &&
+		r.Data()["items"].([]any)[0].(map[string]any)["available"] == false && num(r.Data()["total_price"]) == 0, string(r.Raw))
+	check(t, "bibit habis: checkout ditolak", call(t, "POST", "/api/v1/orders", peminat, map[string]any{"delivery_method": "pickup",
+		"recipient_name": "Peminat", "recipient_phone": "081234567890"}).Status == 400)
+	r = call(t, "GET", fmt.Sprintf("/api/v1/admin/products/%v", pid), owner, nil)
+	check(t, "bibit habis: admin melihat tandanya, variannya tidak sellable", r.Status == 200 &&
+		r.Data()["scents"].([]any)[0].(map[string]any)["out_of_stock"] == true && adminVariant(t, r.Data(), 10, "murni")["sellable"] == false, string(r.Raw))
+	r = call(t, "PATCH", scentPath, owner, map[string]any{"out_of_stock": false})
+	check(t, "bibit ada lagi → bisa dibeli lagi", r.Status == 200 && r.Data()["out_of_stock"] == false &&
+		call(t, "GET", "/api/v1/products/uji-wangi", "", nil).Data()["in_stock"] == true &&
+		call(t, "GET", "/api/v1/cart", peminat, nil).Data()["items"].([]any)[0].(map[string]any)["available"] == true, r.Status, string(r.Raw))
+	check(t, "kosongkan keranjang peminat", call(t, "DELETE", "/api/v1/cart", peminat, nil).Status == 200)
+	r = call(t, "PATCH", scentPath, owner, map[string]any{"is_active": false})
 	check(t, "nonaktifkan wangian → produk hilang dari publik", r.Status == 200 && r.Data()["is_active"] == false &&
 		call(t, "GET", "/api/v1/products/uji-wangi", "", nil).Status == 404, r.Status)
 	check(t, "daftar produk admin termasuk semua status", len(call(t, "GET", "/api/v1/admin/products", owner, nil).List()) > 50)
@@ -190,6 +224,45 @@ func TestCatalogAndCheckout(t *testing.T) {
 	r = call(t, "DELETE", fmt.Sprintf("/api/v1/cart/items/%v", itemID), buyer, nil)
 	check(t, "hapus item yang sudah tidak ada → 404", r.Status == 404, r.Status)
 	check(t, "kosongkan keranjang", call(t, "DELETE", "/api/v1/cart", buyer, nil).Status == 200)
+}
+
+func TestScentOutOfStockSurvivesSeedAndMigration(t *testing.T) {
+	resetData(t)
+	owner := ownerToken(t)
+	sid := scalar[uint](t, "select id from scents where code = 'lavender'")
+	r := call(t, "PATCH", fmt.Sprintf("/api/v1/admin/scents/%d", sid), owner, map[string]any{"out_of_stock": true})
+	check(t, "tandai bibit Lavender habis", r.Status == 200 && r.Data()["out_of_stock"] == true, r.Status, string(r.Raw))
+	if _, err := seeders.SeedCatalog(config.DB, seedData(t), false); err != nil {
+		t.Fatal(err)
+	}
+	check(t, "seed ulang: tanda bibit habis tetap, wangian tetap aktif",
+		scalar[bool](t, "select out_of_stock and is_active from scents where id = ?", sid))
+	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
+	check(t, "setelah seed ulang Lavender masih tampil sebagai stok habis", r.Status == 200 && r.Data()["in_stock"] == false, r.Status)
+
+	ctx := context.Background()
+	sqlDB, err := config.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := migrations.NewProvider(sqlDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := func() int {
+		return scalar[int](t, "select count(*) from information_schema.columns where table_name = 'scents' and column_name = 'out_of_stock'")
+	}
+	check(t, "00006 terpasang: kolom out_of_stock ada", col() == 1)
+	if _, err := p.DownTo(ctx, 5); err != nil {
+		t.Fatal(err)
+	}
+	check(t, "down: kolom hilang", col() == 0)
+	if _, err := p.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(t, "up lagi: kolom kembali, tidak ada wangian yang bertanda habis", col() == 1 &&
+		scalar[int](t, "select count(*) from scents where out_of_stock") == 0)
+	resetData(t)
 }
 
 func TestHTTPHardening(t *testing.T) {

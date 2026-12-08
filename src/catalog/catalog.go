@@ -50,8 +50,8 @@ func ListPrice(v *repository.Variant) (Price, bool) {
 	return Price{Total: *rate*int64(v.Size.VolumeML) + bottle, PerML: rate, BottlePrice: &bottle}, true
 }
 
-// Purchasable: varian aktif, harganya bisa dihitung, produk dijual, wangian & ukuran aktif.
-func Purchasable(v *repository.Variant) bool {
+// Listed: varian aktif, harganya bisa dihitung, produk dijual, wangian & ukuran aktif.
+func Listed(v *repository.Variant) bool {
 	if v == nil || !v.IsActive || v.Product == nil || v.Product.Status != repository.ProductStatusActive {
 		return false
 	}
@@ -65,6 +65,10 @@ func Purchasable(v *repository.Variant) bool {
 		return false
 	}
 	return true
+}
+
+func Purchasable(v *repository.Variant) bool {
+	return Listed(v) && (v.Scent == nil || !v.Scent.OutOfStock)
 }
 
 // SizeAllowed: ukuran aktif dan termasuk ukuran yang dijual produk ini — daftar

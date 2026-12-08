@@ -67,6 +67,7 @@ type ScentInput struct {
 type ScentPatch struct {
 	Name             *string `json:"name" validate:"omitempty,max=100"`
 	IsActive         *bool   `json:"is_active"`
+	OutOfStock       *bool   `json:"out_of_stock"`
 	SortOrder        *int    `json:"sort_order"`
 	PricePerMLMurni  *int64  `json:"price_per_ml_murni" validate:"omitempty,gte=0"`
 	PricePerMLCampur *int64  `json:"price_per_ml_campur" validate:"omitempty,gte=0"`
@@ -403,6 +404,9 @@ func AdminUpdateScent(userID, id uint, in *ScentPatch) (*repository.Scent, error
 		}
 		if in.IsActive != nil {
 			upd["is_active"] = *in.IsActive
+		}
+		if in.OutOfStock != nil {
+			upd["out_of_stock"] = *in.OutOfStock
 		}
 		if in.SortOrder != nil {
 			upd["sort_order"] = *in.SortOrder
