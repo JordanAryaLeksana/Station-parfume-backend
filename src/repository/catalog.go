@@ -146,6 +146,7 @@ type Scent struct {
 	PricePerMLCampur *int64         `gorm:"column:price_per_ml_campur" json:"price_per_ml_campur"`
 	SortOrder        int            `gorm:"not null" json:"sort_order"`
 	IsActive         bool           `gorm:"not null" json:"is_active"`
+	OutOfStock       bool           `gorm:"not null" json:"out_of_stock"`
 	CreatedAt        time.Time      `json:"created_at"`
 	UpdatedAt        time.Time      `json:"updated_at"`
 	DeletedAt        gorm.DeletedAt `json:"-"`

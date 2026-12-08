@@ -985,7 +985,7 @@ paths:
     patch:
       tags:
       - Admin Katalog
-      summary: Ubah wangian (nama, tarif, aktif)
+      summary: Ubah wangian (nama, tarif, aktif, bibit habis)
       operationId: patch_api_v1_admin_scents_id
       description: '**Peran:** owner, admin.'
       security:
@@ -1722,7 +1722,7 @@ paths:
       - name: q
         in: query
         required: false
-        description: Cari di nama produk dan nama wangian
+        description: Cari di nama produk, nama wangian, dan inspired by
         schema:
           type: string
       responses:
@@ -2318,7 +2318,7 @@ components:
           format: int64
         sellable:
           type: boolean
-          description: Tampil & bisa dibeli di website
+          description: Bisa dibeli di website sekarang. false juga saat bibit wangiannya habis (variannya tetap tampil)
         available:
           type: integer
           description: stock − reserved
@@ -3675,7 +3675,7 @@ components:
           - exclusive
         inspired_by:
           type: string
-          description: Selalu kosong di endpoint publik (merek hanya untuk admin), jadi key ini tidak pernah muncul.
+          description: Teks setelah "Inspired by" (hanya parfum). Tampil di website dan ikut pencarian; key ini tidak ada kalau kosong.
         audience:
           type: string
           description: Untuk siapa (hanya parfum)
@@ -3720,7 +3720,7 @@ components:
           example: 205000
         in_stock:
           type: boolean
-          description: Ada varian yang bisa dibeli sekarang
+          description: Ada varian yang bisa dibeli sekarang. false = semua stoknya habis atau bibit wangiannya sedang habis
       required:
       - id
       - kind
@@ -3768,7 +3768,7 @@ components:
           - exclusive
         inspired_by:
           type: string
-          description: Selalu kosong di endpoint publik (merek hanya untuk admin), jadi key ini tidak pernah muncul.
+          description: Teks setelah "Inspired by" (hanya parfum). Tampil di website dan ikut pencarian; key ini tidak ada kalau kosong.
         audience:
           type: string
           description: Untuk siapa (hanya parfum)
@@ -3813,7 +3813,7 @@ components:
           example: 205000
         in_stock:
           type: boolean
-          description: Ada varian yang bisa dibeli sekarang
+          description: Ada varian yang bisa dibeli sekarang. false = semua stoknya habis atau bibit wangiannya sedang habis
         description:
           type: string
         images:
@@ -4179,6 +4179,10 @@ components:
           type: integer
         is_active:
           type: boolean
+          description: false = wangian disembunyikan dari website
+        out_of_stock:
+          type: boolean
+          description: Bibit sedang habis. Wangian tetap tampil di website sebagai stok habis dan tidak bisa dibeli
         created_at:
           type: string
           format: date-time
@@ -4194,6 +4198,7 @@ components:
       - price_per_ml_campur
       - sort_order
       - is_active
+      - out_of_stock
       - created_at
       - updated_at
       additionalProperties: false
@@ -4232,6 +4237,10 @@ components:
           type: string
         is_active:
           type: boolean
+          description: false = sembunyikan wangian dari website
+        out_of_stock:
+          type: boolean
+          description: true = bibit habis (tetap tampil sebagai stok habis, tidak bisa dibeli)
         sort_order:
           type: integer
         price_per_ml_murni:
@@ -4777,10 +4786,11 @@ components:
           description: Harga coret
         in_stock:
           type: boolean
+          description: Bisa dibeli sekarang. false = stok habis atau bibit wangiannya sedang habis
         available:
           type: integer
           nullable: true
-          description: Stok tersedia; null = tidak dihitung (selalu tersedia)
+          description: Stok tersedia; null = stok tidak dihitung (parfum). Bisa dibeli atau tidak dilihat dari in_stock
       required:
       - id
       - name

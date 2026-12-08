@@ -19,7 +19,7 @@ Parfum Exclusive tarif 4.000/ml, 50 ml Murni = 4.000 × 50 + 5.000 = Rp205.000
 
 Harga khusus per varian (promo, ukuran spesial) opsional di `varian_parfum.csv` → mengalahkan rumus.
 
-**Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, admin menonaktifkan wangian atau variannya. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
+**Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, staf menandainya dari halaman admin (`scents.out_of_stock`): parfumnya tetap tampil sebagai stok habis dan tidak bisa dibeli. Seeder tidak menyentuh tanda ini. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
 
 | File | Isi | Status |
 |---|---|---|
@@ -79,6 +79,18 @@ ADMIN_NAME="Owner" ADMIN_EMAIL="owner@example.com" ADMIN_PASSWORD="minimal-8-kar
 
 Database baru (belum pernah di-seed) tidak perlu reset.
 
+### Percobaan 2026-12-07: nama lama dan "Inspired by" di website
+
+Katalog kembali memakai nama lama (seperti sebelum 2026-11-27), dan teks "Inspired by" tampil ke pembeli. Ini percobaan di production; kalau ada kendala, katalog kembali ke nama tanpa merek.
+
+- `wangian.csv` dan `produk_umum.csv` berisi nama dan code lama. Kolom `untuk`, `cocok_untuk`, dan `deskripsi` tetap.
+- Kolom `inspired_by` kembali ada di `wangian.csv`. Endpoint publik mengirimnya, dan pencarian publik ikut mencarinya.
+- Tidak perlu reset database. `internal/ganti-nama.csv` (tidak di-commit) berisi peta dari code tanpa merek ke code lama, jadi `go run ./seed` mengganti nama di tempat: ID produk (nomor atelier), ID varian, isi tas, dan pesanan tetap.
+- File tanpa merek disimpan di `seed/internal/tanpa-merek/` (tidak di-commit): peta ganti nama, peta merek hasil riset, dan peta foto.
+- Cek dulu dengan `go run ./seed -dry-run`. Pada database yang masih bernama tanpa merek, hasilnya `ganti nama: 127`, `produk: 0 baru`, dan `dinonaktifkan: 0` (diuji 2026-12-07 di database sementara). Kalau ada produk baru atau yang dinonaktifkan, `internal/ganti-nama.csv` tidak terbaca di mesin itu: jangan lanjutkan, karena produk akan mendapat ID baru.
+
+Kembali ke nama tanpa merek: batalkan commit percobaan ini (`git revert`), salin `internal/tanpa-merek/ganti-nama.csv` dan `internal/tanpa-merek/inspired_by.csv` kembali ke `internal/`, lalu `go run ./seed -dry-run` dan `go run ./seed`.
+
 ## `wangian.csv`
 
 1 baris = 1 parfum = 1 produk (1 halaman). Urutan baris = urutan produk di website (sekarang A–Z menurut nama).
@@ -90,6 +102,7 @@ Seeder sebenarnya masih bisa menggabungkan beberapa baris dengan `group_code` ya
 | `grade` | `regular` / `exclusive`. Nama sama di grade berbeda = **2 parfum berbeda** (mis. tarif Regular 4.000/ml dan Exclusive 5.000/ml), dengan alamat berbeda: `<nama>` dan `<nama>-exclusive` |
 | `group_code` | kode produk, sekaligus alamat halaman, unik: huruf kecil, angka, dan `-` (mis. `kasturi-kijang` → `/produk/kasturi-kijang`). **Jangan diubah** setelah dipakai |
 | `group`, `category` | nama produk (mis. "Kasturi Kijang"), kategori |
+| `inspired_by` | teks setelah "Inspired by" di website, maksimal 255 karakter. Tampil di kartu dan halaman produk, dan ikut pencarian. Selama kolom ini ada di file, isinya selalu diterapkan: sel kosong **mengosongkan** `inspired_by` di database |
 | `note1`, `note2` | 2 label aroma: amber, aromatic, balsamic, citrus, creamy, floral, fresh, fruity, musk, oud, powdery, sweet, woody |
 | `tarif_murni` | tarif **bibit** Rp/ml. Kosong = tidak diubah (wangian baru tanpa tarif tidak dijual) |
 | `tarif_campur` | tarif **parfum** Rp/ml |
@@ -101,17 +114,17 @@ Seeder sebenarnya masih bisa menggabungkan beberapa baris dengan `group_code` ya
 | `cocok_untuk` | momen, dipisah `;`: `harian`, `kantor`, `malam`, `acara`, `santai`, `olahraga`, `ibadah`. Berisi `ibadah` = cocok untuk ibadah. Kosong = tidak diubah |
 | `deskripsi` | teks halaman produk. Kosong = tidak diubah (deskripsi yang diisi admin aman) |
 
-## `internal/inspired_by.csv` — khusus admin, tidak di-commit
+## `internal/inspired_by.csv` — opsional, tidak di-commit
 
-Repo ini publik, jadi pasangan produk dengan merek parfum aslinya tidak boleh ada di file yang di-commit. Kolom `inspired_by` tidak lagi ada di `wangian.csv`; seeder menolak `wangian.csv` yang masih memuatnya.
+Cara kedua mengisi `inspired_by`, tanpa menulisnya di file yang di-commit. Sejak 2026-12-07 teks "Inspired by" ditulis di kolom `inspired_by` milik `wangian.csv`, jadi file ini tidak dipakai. Kalau file ini ada, isinya mengalahkan kolom di `wangian.csv`.
 
 | Kolom | Isi |
 |---|---|
 | `code` | `group_code` produk di `wangian.csv` |
-| `inspired_by` | teks "Inspired by …", maksimal 255 karakter. Hanya terlihat di endpoint admin; tidak dikirim ke website dan tidak ikut pencarian publik |
+| `inspired_by` | teks setelah "Inspired by", maksimal 255 karakter. Tampil di website dan ikut pencarian, sama seperti kolom di `wangian.csv` |
 
 - Folder `seed/internal/` ada di `.gitignore`. Simpan salinannya di luar repo.
-- File tidak ada: `inspired_by` di database tidak diubah (isian admin aman).
+- File tidak ada dan `wangian.csv` tanpa kolom `inspired_by`: `inspired_by` di database tidak diubah.
 - `code` yang tidak ada di `wangian.csv` membuat seed gagal, jadi setelah ganti nama `code` di file ini harus ikut diganti.
 
 ## `internal/ganti-nama.csv` — ganti nama di tempat, tidak di-commit
@@ -163,7 +176,7 @@ Biasanya kosong. Isi 1 baris hanya untuk varian yang berbeda dari aturan umum. K
 | `tipe` | `murni`/`bibit` atau `campur`/`parfum` |
 | `harga_khusus` | mengalahkan rumus. Kosong = tidak diubah |
 | `harga_coret` | opsional |
-| `aktif` | `tidak` = sembunyikan kombinasi ini (mis. bibit habis). Kosong = tidak diubah |
+| `aktif` | `tidak` = sembunyikan kombinasi ini. Kosong = tidak diubah. Bibit habis ditandai dari halaman admin, bukan di sini |
 | `stok` | opsional; hanya dipakai kalau produknya diatur `track_stock` |
 
 ```csv

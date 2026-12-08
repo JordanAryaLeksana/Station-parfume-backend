@@ -225,8 +225,11 @@ func LoadScents(r io.Reader) ([]ScentRow, error) {
 		fail := func(format string, a ...any) error {
 			return fmt.Errorf("wangian.csv baris %d: %s", s.Line, fmt.Sprintf(format, a...))
 		}
-		if _, ok := m["inspired_by"]; ok {
-			return nil, fail("kolom inspired_by tidak boleh ada di wangian.csv; isi di %s", InspiredByFile)
+		if v, ok := m["inspired_by"]; ok {
+			if utf8.RuneCountInString(v) > 255 {
+				return nil, fail("inspired_by maksimal 255 karakter")
+			}
+			s.InspiredBy = &v
 		}
 		if v := strings.ToLower(m["untuk"]); v != "" {
 			if !slices.Contains(repository.Audiences, v) {
@@ -280,10 +283,10 @@ func LoadScents(r io.Reader) ([]ScentRow, error) {
 		}
 		names[key] = s.Line
 		if g, ok := groups[s.GroupCode]; ok {
-			if g.Grade != s.Grade || g.Group != s.Group || g.Category != s.Category || !sameStr(g.Audience, s.Audience) ||
+			if g.Grade != s.Grade || g.Group != s.Group || g.Category != s.Category || !sameStr(g.InspiredBy, s.InspiredBy) || !sameStr(g.Audience, s.Audience) ||
 				!slices.Equal(g.Occasions, s.Occasions) || !sameStr(g.Description, s.Description) ||
 				g.Note1 != s.Note1 || g.Note2 != s.Note2 || g.Image != s.Image || g.Active != s.Active || !slices.Equal(g.Sizes, s.Sizes) {
-				return nil, fail("data grup %s beda dengan baris %d (grade, group, category, untuk, cocok_untuk, deskripsi, note, image, ukuran, aktif harus sama)", s.GroupCode, g.Line)
+				return nil, fail("data grup %s beda dengan baris %d (grade, group, category, inspired_by, untuk, cocok_untuk, deskripsi, note, image, ukuran, aktif harus sama)", s.GroupCode, g.Line)
 			}
 		} else {
 			groups[s.GroupCode] = s
