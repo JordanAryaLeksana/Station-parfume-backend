@@ -10,6 +10,7 @@ File `*.sql` di folder ini di-embed ke binary, jadi tidak perlu install CLI goos
 | `00003_payments_doku.sql` | Gateway pindah ke DOKU Checkout: `payments.reference_id` jadi `VARCHAR(64)` (invoice DOKU = nomor pesanan + `P` + nomor percobaan), `provider` boleh `doku` (default); `midtrans`/`xendit` tetap diizinkan untuk baris lama |
 | `00004_audience_occasions.sql` | Parfum mendapat `products.audience` (pria/wanita/unisex) dan `products.occasions` (array JSON momen; berisi `ibadah` = cocok untuk ibadah). Produk umum tidak boleh punya keduanya (CHECK) |
 | `00005_order_delivery.sql` | Tahap 4: `orders.delivery_method` (courier/pickup), `courier`, `shipping_payment` (cod/free/paid), `cod_agreed_at`, `tracking_number`, waktu dikemas/kembali/dana dikembalikan, `refund_amount`; status baru `RETURNED` (paket kembali ke toko); CHECK pickup tanpa kurir, kirim wajib beralamat, jumlah dana ≤ total. Tabel `order_events` (riwayat pesanan untuk staf) |
+| `00006_scent_out_of_stock.sql` | `scents.out_of_stock`: bibit wangian sedang habis. Parfumnya tetap tampil di website sebagai stok habis dan tidak bisa dibeli. `scents.is_active = false` tetap berarti disembunyikan |
 
 ## Perintah
 

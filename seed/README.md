@@ -19,7 +19,7 @@ Parfum Exclusive tarif 4.000/ml, 50 ml Murni = 4.000 × 50 + 5.000 = Rp205.000
 
 Harga khusus per varian (promo, ukuran spesial) opsional di `varian_parfum.csv` → mengalahkan rumus.
 
-**Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, admin menonaktifkan wangian atau variannya. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
+**Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, staf menandainya dari halaman admin (`scents.out_of_stock`): parfumnya tetap tampil sebagai stok habis dan tidak bisa dibeli. Seeder tidak menyentuh tanda ini. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
 
 | File | Isi | Status |
 |---|---|---|
@@ -176,7 +176,7 @@ Biasanya kosong. Isi 1 baris hanya untuk varian yang berbeda dari aturan umum. K
 | `tipe` | `murni`/`bibit` atau `campur`/`parfum` |
 | `harga_khusus` | mengalahkan rumus. Kosong = tidak diubah |
 | `harga_coret` | opsional |
-| `aktif` | `tidak` = sembunyikan kombinasi ini (mis. bibit habis). Kosong = tidak diubah |
+| `aktif` | `tidak` = sembunyikan kombinasi ini. Kosong = tidak diubah. Bibit habis ditandai dari halaman admin, bukan di sini |
 | `stok` | opsional; hanya dipakai kalau produknya diatur `track_stock` |
 
 ```csv
