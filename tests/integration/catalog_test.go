@@ -265,6 +265,52 @@ func TestScentOutOfStockSurvivesSeedAndMigration(t *testing.T) {
 	resetData(t)
 }
 
+func TestSeedKeepsPerfumePricesSetByAdmin(t *testing.T) {
+	resetData(t)
+	owner := ownerToken(t)
+	sid := scalar[uint](t, "select id from scents where code = 'lavender'")
+	size30 := scalar[uint](t, "select id from sizes where volume_ml = 30")
+	variant := func(volume int, conc string) uint {
+		return scalar[uint](t, "select v.id from variants v join sizes s on s.id = v.size_id where v.scent_id = ? and s.volume_ml = ? and v.concentration = ?", sid, volume, conc)
+	}
+	r := call(t, "PATCH", fmt.Sprintf("/api/v1/admin/scents/%d", sid), owner, map[string]any{"price_per_ml_murni": 3700, "price_per_ml_campur": 1900})
+	check(t, "admin mengubah tarif Lavender", r.Status == 200, r.Status, string(r.Raw))
+	r = call(t, "PATCH", fmt.Sprintf("/api/v1/admin/sizes/%d", size30), owner, map[string]any{"bottle_price": 6500})
+	check(t, "admin mengubah harga botol 30 ml", r.Status == 200 && num(r.Data()["bottle_price"]) == 6500, r.Status, string(r.Raw))
+	r = call(t, "PATCH", "/api/v1/admin/variants", owner, map[string]any{"variants": []map[string]any{{"id": variant(30, "campur"), "price": 51000}}})
+	check(t, "admin mengisi harga khusus Lavender 30 ml campur", r.Status == 200, r.Status, string(r.Raw))
+	emptied := scalar[int64](t, "select price_per_ml_murni from scents where code = '1000-bunga'")
+	if err := exec(t, "update scents set price_per_ml_murni = null where code = '1000-bunga'"); err != nil {
+		t.Fatal(err)
+	}
+
+	data := seedData(t)
+	fromCSV, onlyInCSV := int64(48000), int64(199000)
+	data.Variants = []seeders.PerfumeVariantRow{
+		{Line: 1, ScentCode: "lavender", VolumeML: 30, Concentration: "campur", SpecialPrice: &fromCSV},
+		{Line: 2, ScentCode: "lavender", VolumeML: 50, Concentration: "murni", SpecialPrice: &onlyInCSV},
+	}
+	rep, err := seeders.SeedCatalog(config.DB, data, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "seed ulang: tarif dari admin tetap",
+		scalar[bool](t, "select price_per_ml_murni = 3700 and price_per_ml_campur = 1900 from scents where id = ?", sid))
+	check(t, "seed ulang: harga botol dari admin tetap", scalar[int64](t, "select bottle_price from sizes where id = ?", size30) == 6500)
+	check(t, "seed ulang: harga khusus dari admin tetap", scalar[int64](t, "select price from variants where id = ?", variant(30, "campur")) == 51000)
+	check(t, "seed ulang: harga khusus CSV mengisi varian yang belum punya",
+		scalar[int64](t, "select price from variants where id = ?", variant(50, "murni")) == onlyInCSV)
+	check(t, "seed ulang: tarif yang kosong diisi lagi dari CSV", emptied > 0 &&
+		scalar[int64](t, "select coalesce(price_per_ml_murni, 0) from scents where code = '1000-bunga'") == emptied, emptied)
+	check(t, "laporan: 4 harga CSV yang berbeda tidak ditimpa", rep.PricesKept == 4, rep.PricesKept)
+	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
+	price := func(code string) float64 {
+		return num(findVariant(r.Data()["variants"].([]any), func(m map[string]any) bool { return m["code"] == code })["price"])
+	}
+	check(t, "website: harga mengikuti tarif, harga botol, dan harga khusus dari admin",
+		price("lavender-20-campur") == 1900*20+5000 && price("lavender-30-murni") == 3700*30+6500 && price("lavender-30-campur") == 51000, string(r.Raw))
+}
+
 func TestHTTPHardening(t *testing.T) {
 	resetData(t)
 	r := call(t, "GET", "/healthz", "", nil)

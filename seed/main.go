@@ -125,6 +125,9 @@ func main() {
 		fmt.Printf("ganti nama: %d\nkategori : %v\nukuran   : %v\nproduk   : %v\nwangian  : %v\nvarian   : %v\n"+
 			"harga khusus/status diterapkan: %d baris, stok berubah: %d varian, dinonaktifkan: %d\n",
 			rep.Renamed, rep.Categories, rep.Sizes, rep.Products, rep.Scents, rep.Variants, rep.PricesApplied, rep.StockChanged, rep.Archived)
+		if rep.PricesKept > 0 {
+			fmt.Printf("CATATAN: %d harga parfum di CSV berbeda dari database dan tidak ditimpa (tarif per ml, harga botol, dan harga khusus diatur dari halaman admin).\n", rep.PricesKept)
+		}
 		if rep.Unpriced > 0 {
 			fmt.Printf("PERINGATAN: %d wangian/produk belum punya tarif atau harga (tidak tampil di website).\n", rep.Unpriced)
 		}
