@@ -7,6 +7,8 @@
 | [`../../src/catalog/`](../../src/catalog/) | Aturan bersama: varian tampil dan bisa dibeli atau tidak, harga, stok tersedia, `SetStock`, "buat kombinasi" |
 | [`../../src/config/seeders/`](../../src/config/seeders/) + [`../../seed/`](../../seed/) | Seeder dari CSV (`go run ./seed`), lihat [`seed/README.md`](../../seed/README.md) |
 
+**Update teks dari admin (2026-12-09):** kolom `products.texts_edited_at` (migrasi `00007`). `PATCH /admin/products/:id` mengisinya begitu nama, deskripsi, Inspired by, label aroma, untuk, atau cocok untuk benar-benar berubah. Seeder melewati teks produk yang bertanda ini (dan nama wangiannya) dan menyebutnya di laporan; `go run ./seed -timpa-teks` memaksa isi CSV dan menghapus tandanya. Mengganti nama parfum tidak mengubah `slug`; wangian yang namanya sama dengan nama lama produk ikut berganti nama. Harga produk umum sekarang mengikuti aturan harga parfum: CSV hanya mengisi yang masih kosong.
+
 **Update bibit habis (2026-12-08):** kolom `scents.out_of_stock` (migrasi `00006`). Staf menandai bibit satu wangian habis lewat `PATCH /admin/scents/:id`. Parfumnya **tetap tampil** di katalog dan di halamannya dengan `in_stock: false`, tetapi tidak bisa masuk keranjang dan tidak bisa di-checkout (`catalog.Listed` = tampil, `catalog.Purchasable` = bisa dibeli). `scents.is_active = false` tetap berarti disembunyikan, dan seeder tetap memakainya untuk wangian yang tidak ada lagi di CSV. Karena itu tanda bibit habis punya kolom sendiri yang tidak disentuh seeder. Diuji di tes integrasi: tampil sebagai stok habis, keranjang dan checkout menolak, seed ulang tidak menghapus tandanya.
 
 **Update pesanan (2026-11-30) — tahap 4, cara kirim dan aksi staf:** pembeli memilih cara kirim saat checkout: **Wahana** (gratis, khusus Jabodetabek, Jawa Tengah, Jawa Timur), **J&T / JNE** (ongkir COD, dibayar tunai ke kurir saat paket tiba, wajib disetujui), **diantar toko** (gratis, khusus Kab. Karawang), atau **ambil di toko**. Website hanya menagih harga barang lewat DOKU, jadi `shipping_fee` tetap 0. Migrasi `00005` menambah cara kirim, kurir, cara bayar ongkir, resi, waktu dikemas/kembali/dana kembali, jumlah dana kembali, status `RETURNED`, dan tabel `order_events` (riwayat pesanan untuk staf). `PUT /orders/:id/status` diganti aksi staf di `/admin/orders/:id/*` (§5), ditambah `POST /orders/:id/pay/check` (§5b). Diuji di tes integrasi: alur kirim dan ambil di toko lengkap, kirim ulang paket COD yang ditolak, dana kembali sebagian dengan stok kembali yang tepat, cek peran, klik ganda bersamaan, dan cek bayar tanpa webhook.
@@ -95,6 +97,7 @@ erDiagram
         varchar note_primary "13 label (CHECK)"
         varchar note_secondary
         varchar status "draft|active|archived"
+        timestamptz texts_edited_at "teks diubah dari admin"
     }
     scents {
         bigint id PK

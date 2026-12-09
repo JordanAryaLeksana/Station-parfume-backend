@@ -19,7 +19,9 @@ Parfum Exclusive tarif 4.000/ml, 50 ml Murni = 4.000 × 50 + 5.000 = Rp205.000
 
 Harga khusus per varian (promo, ukuran spesial) opsional di `varian_parfum.csv` → mengalahkan rumus.
 
-**Harga parfum diatur dari admin**, bukan dari CSV: tarif per ml (halaman `/admin/produk`), harga botol (`PATCH /admin/sizes/:id`), dan harga khusus (`PATCH /admin/variants`). CSV hanya mengisi harga yang masih kosong: tarif wangian baru atau yang tarifnya belum ada, harga botol ukuran baru, dan harga khusus varian yang belum punya. Harga yang sudah ada di database tidak pernah ditimpa seeder. Kalau isi CSV berbeda dari database, seeder menyebut jumlahnya di akhir (`CATATAN: n harga parfum di CSV berbeda dari database dan tidak ditimpa`). Harga produk umum masih mengikuti `produk_umum.csv`.
+**Harga parfum diatur dari admin**, bukan dari CSV: tarif per ml (halaman `/admin/produk`), harga botol (`PATCH /admin/sizes/:id`), dan harga khusus (`PATCH /admin/variants`). CSV hanya mengisi harga yang masih kosong: tarif wangian baru atau yang tarifnya belum ada, harga botol ukuran baru, dan harga khusus varian yang belum punya. Harga yang sudah ada di database tidak pernah ditimpa seeder. Kalau isi CSV berbeda dari database, seeder menyebut jumlahnya di akhir (`CATATAN: n harga di CSV berbeda dari database dan tidak ditimpa`). Harga produk umum sama: kolom `harga` di `produk_umum.csv` hanya mengisi pilihan yang belum punya harga, lalu harga diubah dari halaman `/admin/produk/barang`.
+
+**Teks yang diubah dari admin tidak ditimpa.** Produk yang nama, deskripsi, Inspired by, label aroma, untuk, atau cocok untuk-nya diubah dari halaman `/admin/produk` ditandai (`products.texts_edited_at`). Seeder melewati teks produk itu, juga nama wangiannya, dan menyebut produk yang isinya berbeda dari CSV di akhir (`CATATAN: teks n produk di CSV berbeda dari database dan tidak ditimpa`). Produk yang belum pernah diubah dari admin tetap mengikuti CSV. `go run ./seed -timpa-teks` memaksa isi CSV untuk semua produk dan menghapus tandanya.
 
 **Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, staf menandainya dari halaman admin (`scents.out_of_stock`): parfumnya tetap tampil sebagai stok habis dan tidak bisa dibeli. Seeder tidak menyentuh tanda ini. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
 
@@ -62,7 +64,8 @@ Aturan seeder:
 - Semua dalam **satu transaksi**: ada 1 error → tidak ada yang tersimpan.
 - Aman dijalankan berulang. Data dicocokkan lewat kode (`group_code`, `code`, `product_code`), ukuran lewat `volume_ml`.
 - **Kolom kosong = tidak diubah.** Stok, teks, dan harga yang sudah diisi admin lewat website tidak terhapus kalau seeder dijalankan lagi dengan kolom kosong.
-- **Harga parfum tidak ditimpa.** Tarif per ml, harga botol, dan harga khusus varian parfum hanya diisi kalau di database masih kosong. Setelah itu harga diubah dari admin, dan kolom CSV yang terisi dengan angka lain dilewati (jumlahnya dicetak sebagai `CATATAN`). Kolom lain yang terisi tetap diterapkan, termasuk harga dan stok produk umum.
+- **Harga tidak ditimpa.** Tarif per ml, harga botol, harga khusus varian parfum, dan harga produk umum hanya diisi kalau di database masih kosong. Setelah itu harga diubah dari admin, dan kolom CSV yang terisi dengan angka lain dilewati (jumlahnya dicetak sebagai `CATATAN`). Pilihan produk umum yang dimatikan dari admin tetap mati selama kolom `aktif`-nya kosong.
+- **Teks yang diubah admin tidak ditimpa.** Seeder melewati nama, deskripsi, Inspired by, label aroma, untuk, dan cocok untuk produk yang bertanda `texts_edited_at`, juga nama wangiannya. Kolom lain produk itu (kategori, grade, ukuran, `aktif`, urutan) tetap mengikuti CSV, begitu juga stok produk umum yang diisi di CSV. `-timpa-teks` memaksa isi CSV.
 - Setiap wangian otomatis dibuatkan semua kombinasi ukuran (default atau khusus produk) × Murni/Campur, langsung berharga sesuai rumus.
 - Tidak ada yang dihapus. Wangian/produk parfum yang tidak ada lagi di `wangian.csv` dinonaktifkan.
 - Wangian **tidak bisa dipindah** ke produk lain: `code` yang sudah tersimpan terikat ke produknya. Seeder menolak dengan pesan "sudah milik produk lain" dan tidak menyimpan apa pun.
@@ -92,7 +95,7 @@ Katalog kembali memakai nama lama (seperti sebelum 2026-11-27), dan teks "Inspir
 - File tanpa merek disimpan di `seed/internal/tanpa-merek/` (tidak di-commit): peta ganti nama, peta merek hasil riset, dan peta foto.
 - Cek dulu dengan `go run ./seed -dry-run`. Pada database yang masih bernama tanpa merek, hasilnya `ganti nama: 127`, `produk: 0 baru`, dan `dinonaktifkan: 0` (diuji 2026-12-07 di database sementara). Kalau ada produk baru atau yang dinonaktifkan, `internal/ganti-nama.csv` tidak terbaca di mesin itu: jangan lanjutkan, karena produk akan mendapat ID baru.
 
-Kembali ke nama tanpa merek: batalkan commit percobaan ini (`git revert`), salin `internal/tanpa-merek/ganti-nama.csv` dan `internal/tanpa-merek/inspired_by.csv` kembali ke `internal/`, lalu `go run ./seed -dry-run` dan `go run ./seed`.
+Kembali ke nama tanpa merek: batalkan commit percobaan ini (`git revert`), salin `internal/tanpa-merek/ganti-nama.csv` dan `internal/tanpa-merek/inspired_by.csv` kembali ke `internal/`, lalu `go run ./seed -dry-run` dan `go run ./seed`. Kalau dry run menyebut `CATATAN: teks n produk ... tidak ditimpa`, produk itu pernah diubah dari halaman admin dan akan tetap memakai nama lamanya: jalankan dengan `-timpa-teks` supaya semua nama dan Inspired by ikut kembali (perubahan teks dari admin untuk produk itu hilang).
 
 ## `wangian.csv`
 
@@ -104,8 +107,8 @@ Seeder sebenarnya masih bisa menggabungkan beberapa baris dengan `group_code` ya
 |---|---|
 | `grade` | `regular` / `exclusive`. Nama sama di grade berbeda = **2 parfum berbeda** (mis. tarif Regular 4.000/ml dan Exclusive 5.000/ml), dengan alamat berbeda: `<nama>` dan `<nama>-exclusive` |
 | `group_code` | kode produk, sekaligus alamat halaman, unik: huruf kecil, angka, dan `-` (mis. `kasturi-kijang` → `/produk/kasturi-kijang`). **Jangan diubah** setelah dipakai |
-| `group`, `category` | nama produk (mis. "Kasturi Kijang"), kategori |
-| `inspired_by` | teks setelah "Inspired by" di website, maksimal 255 karakter. Tampil di kartu dan halaman produk, dan ikut pencarian. Selama kolom ini ada di file, isinya selalu diterapkan: sel kosong **mengosongkan** `inspired_by` di database |
+| `group`, `category` | nama produk (mis. "Kasturi Kijang"), kategori. Nama dilewati untuk produk yang teksnya sudah diubah dari halaman admin (lihat aturan seeder) |
+| `inspired_by` | teks setelah "Inspired by" di website, maksimal 255 karakter. Tampil di kartu dan halaman produk, dan ikut pencarian. Selama kolom ini ada di file, isinya selalu diterapkan: sel kosong **mengosongkan** `inspired_by` di database. Dilewati untuk produk yang teksnya sudah diubah dari halaman admin |
 | `note1`, `note2` | 2 label aroma: amber, aromatic, balsamic, citrus, creamy, floral, fresh, fruity, musk, oud, powdery, sweet, woody |
 | `tarif_murni` | tarif **bibit** Rp/ml. Hanya mengisi wangian baru atau yang tarifnya masih kosong; tarif yang sudah ada diubah dari halaman admin. Wangian tanpa tarif tidak dijual |
 | `tarif_campur` | tarif **parfum** Rp/ml, dengan aturan yang sama |
@@ -115,7 +118,7 @@ Seeder sebenarnya masih bisa menggabungkan beberapa baris dengan `group_code` ya
 | `varian`, `image` | nama wangian (untuk produk 1 wangian sama dengan `group`), nama file foto produk |
 | `untuk` | `pria` / `wanita` / `unisex` (huruf besar/kecil bebas). Kosong = tidak diubah |
 | `cocok_untuk` | momen, dipisah `;`: `harian`, `kantor`, `malam`, `acara`, `santai`, `olahraga`, `ibadah`. Berisi `ibadah` = cocok untuk ibadah. Kosong = tidak diubah |
-| `deskripsi` | teks halaman produk. Kosong = tidak diubah (deskripsi yang diisi admin aman) |
+| `deskripsi` | teks halaman produk. Kosong = tidak diubah. Dilewati untuk produk yang teksnya sudah diubah dari halaman admin |
 
 ## `internal/inspired_by.csv` — opsional, tidak di-commit
 
@@ -195,9 +198,10 @@ Kasturi Kijang,Kasturi Kijang,kasturi-kasturi-kijang,50,campur,,,tidak
 | Kolom | Isi |
 |---|---|
 | `product_code` | kode produk, huruf kecil + `-` |
-| `product_name`, `category` | nama & kategori |
+| `product_name`, `category` | nama & kategori. Nama dilewati untuk produk yang namanya sudah diubah dari halaman admin |
 | `label` | nama pilihan ("Pakai foto", "Lemon"); kosong kalau tidak ada pilihan |
-| `harga`, `stok`, `aktif` | kosong = tidak diubah |
+| `harga` | hanya mengisi pilihan yang belum punya harga (pilihan itu langsung aktif); harga yang sudah ada diubah dari halaman admin |
+| `stok`, `aktif` | kosong = tidak diubah |
 | `weight_gram` | berat kirim |
 
 Catatan data dari Shopee (2026-11-08): harga 3 souvenir per pilihan belum diketahui (kosong), dan listing "PARFUM MOBIL" punya 15 pilihan di Shopee tapi baru 12 yang tercatat.
