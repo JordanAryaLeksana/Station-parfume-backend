@@ -12,6 +12,7 @@ File `*.sql` di folder ini di-embed ke binary, jadi tidak perlu install CLI goos
 | `00005_order_delivery.sql` | Tahap 4: `orders.delivery_method` (courier/pickup), `courier`, `shipping_payment` (cod/free/paid), `cod_agreed_at`, `tracking_number`, waktu dikemas/kembali/dana dikembalikan, `refund_amount`; status baru `RETURNED` (paket kembali ke toko); CHECK pickup tanpa kurir, kirim wajib beralamat, jumlah dana ≤ total. Tabel `order_events` (riwayat pesanan untuk staf) |
 | `00006_scent_out_of_stock.sql` | `scents.out_of_stock`: bibit wangian sedang habis. Parfumnya tetap tampil di website sebagai stok habis dan tidak bisa dibeli. `scents.is_active = false` tetap berarti disembunyikan |
 | `00007_product_texts_edited.sql` | `products.texts_edited_at`: terisi setelah teks produk diubah dari halaman admin. Seeder tidak menimpa teks produk yang bertanda ini, kecuali dengan `-timpa-teks` |
+| `00008_product_seed_managed.sql` | `products.seed_managed`: `true` untuk produk dari CSV (semua baris lama), `false` untuk produk yang dibuat dari halaman admin. Seeder hanya mengarsipkan produk yang bertanda `true` |
 
 ## Perintah
 

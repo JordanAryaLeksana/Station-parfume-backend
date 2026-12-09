@@ -23,6 +23,10 @@ Harga khusus per varian (promo, ukuran spesial) opsional di `varian_parfum.csv` 
 
 **Teks yang diubah dari admin tidak ditimpa.** Produk yang nama, deskripsi, Inspired by, label aroma, untuk, atau cocok untuk-nya diubah dari halaman `/admin/produk` ditandai (`products.texts_edited_at`). Seeder melewati teks produk itu, juga nama wangiannya, dan menyebut produk yang isinya berbeda dari CSV di akhir (`CATATAN: teks n produk di CSV berbeda dari database dan tidak ditimpa`). Produk yang belum pernah diubah dari admin tetap mengikuti CSV. `go run ./seed -timpa-teks` memaksa isi CSV untuk semua produk dan menghapus tandanya.
 
+**Produk yang dibuat dari admin tidak disentuh.** Parfum atau barang yang ditambahkan dari halaman `/admin/produk` tidak ada di CSV dan bertanda `products.seed_managed = false`. Seeder tidak mengarsipkannya, tidak menonaktifkan wangiannya, dan tidak mengubah teks atau harganya; ia hanya menghitung ulang urutan abjad parfum itu di antara parfum dari CSV. Tampil atau tidaknya diatur dari halaman admin.
+
+Untuk menjadikan produk seperti itu milik CSV (misalnya supaya posternya bisa dibuat, karena skrip poster membaca nama dari `wangian.csv`), tulis barisnya di CSV dengan kode yang sama: untuk parfum `group_code` dan `code` sama dengan alamat halamannya (`/produk/melati-putih` → `melati-putih`), untuk barang `product_code` sama dengan alamat halamannya dan `label` kosong. Seed berikutnya mengambil alih produk itu dan mencetak `CATATAN: n produk yang dibuat dari halaman admin sekarang ada di CSV`. Sejak itu `aktif`, kategori, grade, dan urutannya mengikuti CSV, dan halaman admin tidak lagi menawarkan tombol sembunyikan untuknya. Teks dan harganya tetap yang dari admin (aturan di atas), dan baris yang nanti dihapus dari CSV mengarsipkannya seperti produk CSV lain.
+
 **Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, staf menandainya dari halaman admin (`scents.out_of_stock`): parfumnya tetap tampil sebagai stok habis dan tidak bisa dibeli. Seeder tidak menyentuh tanda ini. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
 
 | File | Isi | Status |
@@ -67,7 +71,7 @@ Aturan seeder:
 - **Harga tidak ditimpa.** Tarif per ml, harga botol, harga khusus varian parfum, dan harga produk umum hanya diisi kalau di database masih kosong. Setelah itu harga diubah dari admin, dan kolom CSV yang terisi dengan angka lain dilewati (jumlahnya dicetak sebagai `CATATAN`). Pilihan produk umum yang dimatikan dari admin tetap mati selama kolom `aktif`-nya kosong.
 - **Teks yang diubah admin tidak ditimpa.** Seeder melewati nama, deskripsi, Inspired by, label aroma, untuk, dan cocok untuk produk yang bertanda `texts_edited_at`, juga nama wangiannya. Kolom lain produk itu (kategori, grade, ukuran, `aktif`, urutan) tetap mengikuti CSV, begitu juga stok produk umum yang diisi di CSV. `-timpa-teks` memaksa isi CSV.
 - Setiap wangian otomatis dibuatkan semua kombinasi ukuran (default atau khusus produk) × Murni/Campur, langsung berharga sesuai rumus.
-- Tidak ada yang dihapus. Wangian/produk parfum yang tidak ada lagi di `wangian.csv` dinonaktifkan.
+- Tidak ada yang dihapus. Wangian/produk parfum yang tidak ada lagi di `wangian.csv` dinonaktifkan, kecuali yang dibuat dari halaman admin (`seed_managed = false`): itu tidak disentuh.
 - Wangian **tidak bisa dipindah** ke produk lain: `code` yang sudah tersimpan terikat ke produknya. Seeder menolak dengan pesan "sudah milik produk lain" dan tidak menyimpan apa pun.
 - Stok produk umum yang diisi tercatat di riwayat stok (`stock_movements`).
 

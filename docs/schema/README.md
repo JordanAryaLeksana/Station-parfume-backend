@@ -7,6 +7,15 @@
 | [`../../src/catalog/`](../../src/catalog/) | Aturan bersama: varian tampil dan bisa dibeli atau tidak, harga, stok tersedia, `SetStock`, "buat kombinasi" |
 | [`../../src/config/seeders/`](../../src/config/seeders/) + [`../../seed/`](../../seed/) | Seeder dari CSV (`go run ./seed`), lihat [`seed/README.md`](../../seed/README.md) |
 
+**Update produk baru dari admin (2026-12-09):** kolom `products.seed_managed` (migrasi `00008`).
+
+- `POST /admin/products` bisa membuat produk yang langsung dijual dalam satu permintaan: parfum dengan `scent` (wangian pertama bernama dan berkode sama dengan produknya, lalu semua kombinasi ukuran × murni/campur), produk umum dengan `variant` (pilihan pertama, harga, dan stok awal yang tercatat di `stock_movements` sebagai `initial`). Semuanya satu transaksi.
+- `code` dan `slug` dibuat dari nama, paling panjang 60 karakter. Kode yang sudah dipakai: 409. Parfum Exclusive yang namanya sama dengan parfum yang sudah ada mendapat akhiran `-exclusive`, seperti di CSV.
+- Produk yang dibuat lewat API bertanda `seed_managed = false` dan `texts_edited_at` terisi. Seeder tidak mengarsipkannya, tidak menonaktifkan wangiannya, dan tidak menimpa teksnya. Tampil atau tidaknya diatur dengan `PATCH /admin/products/:id` (`status` `active` atau `draft`).
+- Produk dari CSV bertanda `seed_managed = true`: `status`-nya ditulis ulang seeder di setiap seed, jadi mengubahnya lewat API hanya bertahan sampai seed berikutnya.
+- Begitu kode produk buatan admin ditulis di CSV, seeder mengambil alih produk itu (`seed_managed = true`) dan menyebutnya di laporan. Teks dan harganya tetap yang dari admin.
+- Urutan: `sort_order` parfum baru = banyaknya parfum CSV (tidak termasuk yang diarsipkan) yang namanya sama atau lebih awal menurut abjad, dikurangi 1 (`catalog.PerfumeSortOrder`). Itu sama dengan `sort_order` parfum CSV tepat sebelumnya, jadi parfum baru tampil setelah parfum itu. Seeder menghitungnya lagi di setiap seed. Daftar produk diurutkan `sort_order`, lalu nama, lalu `id`. Produk umum baru di urutan terakhir.
+
 **Update akun (2026-12-09):** tanpa migrasi.
 
 - `GET /users` menerima `role`, `q`, `limit`, dan `offset`. Admin hanya melihat pembeli; owner melihat semua akun. Setiap akun membawa `created_at`, `order_count`, dan `open_order_count`.
@@ -105,6 +114,7 @@ erDiagram
         varchar note_primary "13 label (CHECK)"
         varchar note_secondary
         varchar status "draft|active|archived"
+        bool seed_managed "false = dibuat dari admin"
         timestamptz texts_edited_at "teks diubah dari admin"
     }
     scents {
