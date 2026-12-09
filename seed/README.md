@@ -19,6 +19,8 @@ Parfum Exclusive tarif 4.000/ml, 50 ml Murni = 4.000 × 50 + 5.000 = Rp205.000
 
 Harga khusus per varian (promo, ukuran spesial) opsional di `varian_parfum.csv` → mengalahkan rumus.
 
+**Harga parfum diatur dari admin**, bukan dari CSV: tarif per ml (halaman `/admin/produk`), harga botol (`PATCH /admin/sizes/:id`), dan harga khusus (`PATCH /admin/variants`). CSV hanya mengisi harga yang masih kosong: tarif wangian baru atau yang tarifnya belum ada, harga botol ukuran baru, dan harga khusus varian yang belum punya. Harga yang sudah ada di database tidak pernah ditimpa seeder. Kalau isi CSV berbeda dari database, seeder menyebut jumlahnya di akhir (`CATATAN: n harga parfum di CSV berbeda dari database dan tidak ditimpa`). Harga produk umum masih mengikuti `produk_umum.csv`.
+
 **Stok parfum tidak dihitung** (diracik sendiri, selalu tersedia): `products.track_stock = false`. Kalau bibit suatu wangian habis, staf menandainya dari halaman admin (`scents.out_of_stock`): parfumnya tetap tampil sebagai stok habis dan tidak bisa dibeli. Seeder tidak menyentuh tanda ini. Produk umum (barang jadi) tetap memakai stok; pengaturan ini bisa diubah per produk dari admin.
 
 | File | Isi | Status |
@@ -59,7 +61,8 @@ Aturan seeder:
 
 - Semua dalam **satu transaksi**: ada 1 error → tidak ada yang tersimpan.
 - Aman dijalankan berulang. Data dicocokkan lewat kode (`group_code`, `code`, `product_code`), ukuran lewat `volume_ml`.
-- **Kolom kosong = tidak diubah.** Tarif, harga khusus, dan stok yang sudah diisi admin lewat website tidak terhapus kalau seeder dijalankan lagi dengan kolom kosong.
+- **Kolom kosong = tidak diubah.** Stok, teks, dan harga yang sudah diisi admin lewat website tidak terhapus kalau seeder dijalankan lagi dengan kolom kosong.
+- **Harga parfum tidak ditimpa.** Tarif per ml, harga botol, dan harga khusus varian parfum hanya diisi kalau di database masih kosong. Setelah itu harga diubah dari admin, dan kolom CSV yang terisi dengan angka lain dilewati (jumlahnya dicetak sebagai `CATATAN`). Kolom lain yang terisi tetap diterapkan, termasuk harga dan stok produk umum.
 - Setiap wangian otomatis dibuatkan semua kombinasi ukuran (default atau khusus produk) × Murni/Campur, langsung berharga sesuai rumus.
 - Tidak ada yang dihapus. Wangian/produk parfum yang tidak ada lagi di `wangian.csv` dinonaktifkan.
 - Wangian **tidak bisa dipindah** ke produk lain: `code` yang sudah tersimpan terikat ke produknya. Seeder menolak dengan pesan "sudah milik produk lain" dan tidak menyimpan apa pun.
@@ -104,8 +107,8 @@ Seeder sebenarnya masih bisa menggabungkan beberapa baris dengan `group_code` ya
 | `group`, `category` | nama produk (mis. "Kasturi Kijang"), kategori |
 | `inspired_by` | teks setelah "Inspired by" di website, maksimal 255 karakter. Tampil di kartu dan halaman produk, dan ikut pencarian. Selama kolom ini ada di file, isinya selalu diterapkan: sel kosong **mengosongkan** `inspired_by` di database |
 | `note1`, `note2` | 2 label aroma: amber, aromatic, balsamic, citrus, creamy, floral, fresh, fruity, musk, oud, powdery, sweet, woody |
-| `tarif_murni` | tarif **bibit** Rp/ml. Kosong = tidak diubah (wangian baru tanpa tarif tidak dijual) |
-| `tarif_campur` | tarif **parfum** Rp/ml |
+| `tarif_murni` | tarif **bibit** Rp/ml. Hanya mengisi wangian baru atau yang tarifnya masih kosong; tarif yang sudah ada diubah dari halaman admin. Wangian tanpa tarif tidak dijual |
+| `tarif_campur` | tarif **parfum** Rp/ml, dengan aturan yang sama |
 | `ukuran` | kosong = ukuran default (20/30/50). Isi mis. `10;15;30` kalau produk ini hanya dijual di ukuran itu (harus ada di `sizes.csv`) |
 | `aktif` | kosong = aktif; `tidak` = produk draft (tidak tampil) |
 | `code` | kode wangian, unik (juga kunci `varian_parfum.csv`). Jangan diubah langsung; lihat `internal/ganti-nama.csv` |
@@ -161,7 +164,7 @@ go test ./src/config/seeders/ && go run ./seed -dry-run
 | Kolom | Isi |
 |---|---|
 | `label`, `volume_ml` | "30 ml", 30 (unik) |
-| `bottle_price` | harga botol, ditambahkan ke harga Murni & Campur |
+| `bottle_price` | harga botol, ditambahkan ke harga Murni & Campur. Dipakai saat ukurannya pertama kali dibuat; setelah itu harga botol diubah dari admin |
 | `weight_gram` | berat kirim untuk ongkir |
 | `default` | `ya` = dijual untuk semua parfum. Ukuran tanpa `ya` (mis. 10 ml) hanya dipakai produk yang mencantumkannya di kolom `ukuran` |
 
@@ -174,7 +177,7 @@ Biasanya kosong. Isi 1 baris hanya untuk varian yang berbeda dari aturan umum. K
 | `scent_code` | kode wangian dari `wangian.csv` |
 | `ml` | ukuran yang dijual untuk produk itu |
 | `tipe` | `murni`/`bibit` atau `campur`/`parfum` |
-| `harga_khusus` | mengalahkan rumus. Kosong = tidak diubah |
+| `harga_khusus` | mengalahkan rumus. Hanya mengisi varian yang belum punya harga khusus; yang sudah ada diubah atau dihapus dari admin. Kosong = tidak diubah |
 | `harga_coret` | opsional |
 | `aktif` | `tidak` = sembunyikan kombinasi ini. Kosong = tidak diubah. Bibit habis ditandai dari halaman admin, bukan di sini |
 | `stok` | opsional; hanya dipakai kalau produknya diatur `track_stock` |

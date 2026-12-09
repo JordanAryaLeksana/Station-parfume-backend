@@ -202,8 +202,9 @@ Swagger `/docs` sengaja mati di production (404).
 ## 6. Isi data awal
 
 **Katalog** dari CSV yang ada di dalam image. Jalankan sekali di awal. Menjalankan ulang
-aman, tapi kolom CSV yang **terisi** menimpa perubahan yang dibuat admin lewat website;
-kolom kosong tidak mengubah apa-apa (lihat `seed/README.md`).
+aman: kolom kosong tidak mengubah apa-apa, dan harga parfum yang sudah ada (tarif per ml,
+harga botol, harga khusus) tidak ditimpa. Kolom lain yang **terisi** (nama, teks, harga dan
+stok produk umum) tetap menimpa perubahan yang dibuat admin lewat website (lihat `seed/README.md`).
 
 ```bash
 deploy/compose.sh run --rm --no-deps --entrypoint /app/bin/seed api -dry-run   # cek dulu, tidak menyimpan
