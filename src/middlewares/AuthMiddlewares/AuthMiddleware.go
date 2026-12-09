@@ -10,6 +10,7 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -36,8 +37,12 @@ func bearerToken(c *gin.Context) (string, bool) {
 }
 
 // checkNotRevoked: fail-closed — kalau Redis error, request ditolak 503.
-func checkNotRevoked(c *gin.Context, jti string) bool {
-	revoked, err := utils.IsJtiBlacklisted(jti)
+func checkNotRevoked(c *gin.Context, claims *jwt.JwtCustomClaims) bool {
+	var issuedAt time.Time
+	if claims.IssuedAt != nil {
+		issuedAt = claims.IssuedAt.Time
+	}
+	revoked, err := utils.IsTokenRevoked(claims.ID, claims.UserID, issuedAt)
 	if err != nil {
 		log.Printf("auth: cek blacklist gagal: %v", err)
 		httperror.ServiceUnavailableError(c, "Layanan autentikasi sedang bermasalah, coba lagi")
@@ -51,7 +56,8 @@ func checkNotRevoked(c *gin.Context, jti string) bool {
 }
 
 // AuthMiddleware memverifikasi access token (HS256, issuer, tipe "access", jti,
-// exp) dan memastikan token belum dicabut (logout).
+// exp) dan memastikan token belum dicabut (logout, kata sandi diganti staf,
+// atau akun dihapus).
 func AuthMiddleware(secretKey string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		tok, ok := bearerToken(c)
@@ -64,7 +70,7 @@ func AuthMiddleware(secretKey string) gin.HandlerFunc {
 			httperror.UnauthorizedError(c, "Invalid token")
 			return
 		}
-		if !checkNotRevoked(c, claims.ID) {
+		if !checkNotRevoked(c, claims) {
 			return
 		}
 		c.Set(CtxUserID, claims.UserID)
@@ -90,7 +96,7 @@ func RefreshTokenMiddleware(secretKey string) gin.HandlerFunc {
 			httperror.UnauthorizedError(c, "Invalid token")
 			return
 		}
-		if !checkNotRevoked(c, claims.ID) {
+		if !checkNotRevoked(c, claims) {
 			return
 		}
 		c.Set(CtxUserID, claims.UserID)

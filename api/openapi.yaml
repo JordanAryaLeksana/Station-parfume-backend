@@ -1805,11 +1805,40 @@ paths:
     get:
       tags:
       - Users
-      summary: Daftar semua user
+      summary: Daftar akun
       operationId: get_api_v1_users
-      description: '**Peran:** owner, admin.'
+      description: |-
+        Akun terbaru dulu. Akun yang sudah dihapus tidak ikut. Tidak ada yang cocok = daftar kosong.
+
+        Admin hanya melihat pembeli (role `user`): tanpa `role` daftarnya berisi pembeli saja, dan meminta role staf dijawab 403. Owner melihat semua akun.
+
+        **Peran:** owner, admin.
       security:
       - bearerAuth: []
+      parameters:
+      - name: role
+        in: query
+        required: false
+        description: Satu atau beberapa role dipisah koma, mis. `user` atau `owner,admin,warehouse,cs`
+        schema:
+          type: string
+      - name: q
+        in: query
+        required: false
+        description: Potongan nama atau email, huruf besar-kecil tidak dibedakan
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        description: Default 50, maks 100
+        schema:
+          type: integer
+      - name: offset
+        in: query
+        required: false
+        schema:
+          type: integer
       responses:
         '200':
           description: Berhasil
@@ -1817,6 +1846,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserListEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -1829,7 +1860,7 @@ paths:
       summary: Buat user
       operationId: post_api_v1_users
       description: |-
-        Admin hanya bisa membuat pembeli; owner bisa membuat staf.
+        Admin hanya bisa membuat pembeli; owner bisa membuat staf. Email yang sudah dipakai akun lain dijawab 409.
 
         **Peran:** owner, admin.
       security:
@@ -1863,7 +1894,10 @@ paths:
       - Users
       summary: Detail user
       operationId: get_api_v1_users_id
-      description: '**Peran:** owner, admin.'
+      description: |-
+        Admin hanya bisa membuka akun pembeli; akun staf dijawab 403.
+
+        **Peran:** owner, admin.
       security:
       - bearerAuth: []
       parameters:
@@ -1894,7 +1928,7 @@ paths:
       summary: Ubah user
       operationId: put_api_v1_users_id
       description: |-
-        Akun owner tidak bisa diubah admin; admin tidak bisa menaikkan peran.
+        Akun owner tidak bisa diubah admin; admin tidak bisa menaikkan peran. Semua field diganti, termasuk kata sandi. Kalau kata sandinya berbeda dari yang lama, semua sesi akun itu langsung berakhir (lihat `PUT /users/{id}/password`).
 
         **Peran:** owner, admin.
       security:
@@ -1934,9 +1968,17 @@ paths:
     delete:
       tags:
       - Users
-      summary: Hapus user
+      summary: Hapus akun (tidak bisa dibatalkan)
       operationId: delete_api_v1_users_id
-      description: '**Peran:** owner, admin.'
+      description: |-
+        Akun langsung tidak bisa masuk lagi dan semua sesinya berakhir.
+
+        - **Pembeli:** nama diganti "Akun dihapus"; email, nomor HP, foto, dan tautan Google dikosongkan; kata sandi dibuang; isi tasnya dihapus. Tidak bisa dikembalikan. Pesanan dan pembayarannya tetap ada sebagai catatan transaksi, dengan nama dan alamat penerima yang tertulis di pesanan. Emailnya bisa dipakai mendaftar lagi sebagai akun baru.
+        - **Staf:** hanya ditutup; nama dan emailnya tetap tersimpan untuk riwayat. Emailnya bisa dipakai lagi untuk akun baru.
+
+        Admin hanya bisa menghapus pembeli. Akun owner tidak bisa dihapus dari sini.
+
+        **Peran:** owner, admin.
       security:
       - bearerAuth: []
       parameters:
@@ -1953,6 +1995,50 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/EmptyEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/users/{id}/password:
+    put:
+      tags:
+      - Users
+      summary: Pasang kata sandi baru untuk satu akun
+      operationId: put_api_v1_users_id_password
+      description: |-
+        Untuk pembeli yang lupa kata sandinya, atau staf yang perlu kata sandi baru. Semua sesi akun itu langsung berakhir: access token dan refresh token yang dibuat sebelum (dan pada detik yang sama dengan) penggantian ditolak 401, jadi pemilik akun masuk lagi dengan kata sandi baru.
+
+        Admin hanya bisa mengganti kata sandi pembeli. Akun owner tidak bisa diganti dari sini. Akun yang masuk dengan Google tidak memakai kata sandi (400).
+
+        **Peran:** owner, admin.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordRequest'
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -3424,6 +3510,17 @@ components:
       - message
       - data
       additionalProperties: false
+    PasswordRequest:
+      type: object
+      properties:
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          format: password
+      required:
+      - password
+      additionalProperties: false
     Payment:
       type: object
       properties:
@@ -4607,6 +4704,17 @@ components:
         sub:
           type: string
           nullable: true
+        created_at:
+          type: string
+          format: date-time
+        order_count:
+          type: integer
+          format: int64
+          description: Jumlah pesanan akun ini
+        open_order_count:
+          type: integer
+          format: int64
+          description: Pesanan yang belum selesai (bukan COMPLETED, CANCELLED, EXPIRED, atau REFUNDED)
       required:
       - id
       - name
@@ -4615,6 +4723,9 @@ components:
       - picture
       - provider
       - sub
+      - created_at
+      - order_count
+      - open_order_count
       additionalProperties: false
     UserEnvelope:
       type: object
@@ -4653,6 +4764,7 @@ components:
         password:
           type: string
           minLength: 8
+          maxLength: 72
           format: password
         role:
           type: string

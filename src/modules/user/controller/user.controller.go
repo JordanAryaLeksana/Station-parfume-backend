@@ -20,7 +20,13 @@ func writeError(c *gin.Context, err error) {
 		httperror.NotFoundError(c, "User not found")
 	case errors.Is(err, services.ErrValidation):
 		httperror.BadRequestError(c, err.Error())
+	case errors.Is(err, services.ErrConflict):
+		httperror.ConflictError(c, services.ErrConflict.Error())
+	case errors.Is(err, services.ErrUnavailable):
+		log.Printf("users: %v", err)
+		httperror.ServiceUnavailableError(c, "Layanan autentikasi sedang bermasalah, coba lagi")
 	default:
+		log.Printf("users: %v", err)
 		httperror.InternalServerError(c, "Internal server error")
 	}
 }
@@ -41,20 +47,23 @@ func CreateUser(c *gin.Context) {
 }
 
 func GetAllUsers(c *gin.Context) {
-	users, err := services.GetAllUsers()
+	var query models.UserQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		httperror.BadRequestError(c, "invalid query")
+		return
+	}
+	users, err := services.ListUsers(c.GetString("role"), query)
 	if err != nil {
-		log.Printf("users: %v", err)
-		httperror.InternalServerError(c, "Internal server error")
+		writeError(c, err)
 		return
 	}
 	response.OK(c, "Users Retrieved", users)
 }
 
 func GetUserById(c *gin.Context) {
-	id := c.Param("id")
-	user, err := services.GetUserById(id)
+	user, err := services.GetUserById(c.GetString("role"), c.Param("id"))
 	if err != nil {
-		httperror.NotFoundError(c, "User not found")
+		writeError(c, err)
 		return
 	}
 	response.OK(c, "User Retrieved", user)
@@ -75,6 +84,19 @@ func UpdateUser(c *gin.Context) {
 	}
 
 	response.OK(c, "User Updated", userResponse)
+}
+
+func SetPassword(c *gin.Context) {
+	var input models.PasswordRequest
+	if err := c.ShouldBindJSON(&input); err != nil {
+		httperror.BadRequestError(c, "Invalid input data")
+		return
+	}
+	if err := services.SetPassword(c.GetString("role"), c.Param("id"), &input); err != nil {
+		writeError(c, err)
+		return
+	}
+	response.OK(c, "Password Updated", nil)
 }
 
 func DeleteUser(c *gin.Context) {
