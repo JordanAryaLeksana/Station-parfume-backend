@@ -141,6 +141,9 @@ func main() {
 		if rep.TextsOverwritten > 0 {
 			fmt.Printf("CATATAN: teks %d produk yang pernah diubah dari halaman admin sekarang mengikuti CSV lagi (-timpa-teks).\n", rep.TextsOverwritten)
 		}
+		if n := len(rep.Adopted); n > 0 {
+			fmt.Printf("CATATAN: %d produk yang dibuat dari halaman admin sekarang ada di CSV, jadi mulai sekarang tampil atau tidaknya, kategori, dan urutannya mengikuti CSV: %s. Teks dan harganya tetap yang dari halaman admin.\n", n, strings.Join(rep.Adopted, ", "))
+		}
 		if rep.Unpriced > 0 {
 			fmt.Printf("PERINGATAN: %d wangian/produk belum punya tarif atau harga (tidak tampil di website).\n", rep.Unpriced)
 		}

@@ -652,7 +652,19 @@ paths:
       - Admin Katalog
       summary: Buat produk
       operationId: post_api_v1_admin_products
-      description: '**Peran:** owner, admin.'
+      description: |-
+        **Peran:** owner, admin.
+
+        Satu permintaan bisa membuat produk yang langsung bisa dijual, semuanya atau tidak sama sekali:
+
+        - **Parfum** dengan `scent`: wangian pertamanya dibuat dengan nama dan kode yang sama dengan produknya, lalu semua kombinasi ukuran × murni/campur. Harganya dihitung dari tarif × ml + harga botol.
+        - **Produk umum** dengan `variant`: pilihan pertamanya dibuat dengan harga dan stok awalnya (tercatat di riwayat stok sebagai `initial`).
+
+        `code` dan `slug` (alamat halaman) dibuat dari nama, paling panjang 60 karakter. Kalau sudah dipakai produk lain: 409. Parfum Exclusive yang namanya sama dengan parfum yang sudah ada mendapat akhiran `-exclusive`.
+
+        Produk yang dibuat di sini bertanda `seed_managed: false` dan `texts_edited_at` terisi: seeder tidak mengarsipkannya dan tidak menimpa teksnya. Parfum baru ditempatkan menurut abjad di antara parfum dari CSV; produk umum baru di urutan terakhir.
+
+        `status` kosong = `draft` (belum tampil di website).
       security:
       - bearerAuth: []
       requestBody:
@@ -2287,6 +2299,9 @@ components:
           - archived
         sort_order:
           type: integer
+        seed_managed:
+          type: boolean
+          description: 'true = produk berasal dari CSV: seeder mengatur status, kategori, dan urutannya, dan mengarsipkannya kalau barisnya hilang dari CSV. false = dibuat lewat POST /admin/products: seeder tidak menyentuhnya, dan tampil atau tidaknya diatur dengan PATCH /admin/products/{id} (status active atau draft). Menjadi true begitu kodenya ditulis di CSV'
         texts_edited_at:
           type: string
           format: date-time
@@ -2325,6 +2340,7 @@ components:
       - track_stock
       - status
       - sort_order
+      - seed_managed
       - created_at
       - updated_at
       - variants
@@ -2727,6 +2743,10 @@ components:
           format: int64
         is_active:
           type: boolean
+        stock:
+          type: integer
+          minimum: 0
+          description: Stok awal; tercatat di riwayat stok sebagai `initial`. Kosong = 0
     Health:
       type: object
       properties:
@@ -3720,6 +3740,9 @@ components:
           - archived
         sort_order:
           type: integer
+        seed_managed:
+          type: boolean
+          description: 'true = produk berasal dari CSV: seeder mengatur status, kategori, dan urutannya, dan mengarsipkannya kalau barisnya hilang dari CSV. false = dibuat lewat POST /admin/products: seeder tidak menyentuhnya, dan tampil atau tidaknya diatur dengan PATCH /admin/products/{id} (status active atau draft). Menjadi true begitu kodenya ditulis di CSV'
         texts_edited_at:
           type: string
           format: date-time
@@ -3758,6 +3781,7 @@ components:
       - track_stock
       - status
       - sort_order
+      - seed_managed
       - created_at
       - updated_at
       additionalProperties: false
@@ -4088,6 +4112,26 @@ components:
           - draft
           - active
           - archived
+        scent:
+          type: object
+          description: Hanya parfum. Wangian pertama, dibuat bersama produknya beserta semua kombinasi ukuran × murni/campur
+          properties:
+            name:
+              type: string
+              description: Kosong = nama produk
+            code:
+              type: string
+              description: Kosong = kode produk
+            price_per_ml_murni:
+              type: integer
+              format: int64
+            price_per_ml_campur:
+              type: integer
+              format: int64
+        variant:
+          allOf:
+          - $ref: '#/components/schemas/GeneralVariantInput'
+          description: Hanya produk umum. Pilihan pertama, dibuat bersama produknya
       required:
       - kind
       - category_id

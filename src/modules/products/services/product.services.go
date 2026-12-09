@@ -83,7 +83,7 @@ func GetAllProducts(f ProductFilter) ([]models.ProductCard, error) {
 			like, like, like)
 	}
 	var products []repository.Product
-	if err := q.Order("products.sort_order, products.id").Find(&products).Error; err != nil {
+	if err := q.Order(`products.sort_order, lower(products.name) COLLATE "C", products.id`).Find(&products).Error; err != nil {
 		return nil, fmt.Errorf("failed to retrieve products: %w", err)
 	}
 	out := make([]models.ProductCard, 0, len(products))
