@@ -14,6 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
 	"gorm.io/gorm"
@@ -294,6 +297,17 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 	if err := checkNotes(in.NotePrimary, in.NoteSecondary); err != nil {
 		return nil, err
 	}
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, fmt.Errorf("%w: nama tidak boleh kosong", ErrValidation)
+		}
+		in.Name = &name
+	}
+	if in.InspiredBy != nil {
+		inspiredBy := strings.TrimSpace(*in.InspiredBy)
+		in.InspiredBy = &inspiredBy
+	}
 	upd := map[string]any{}
 	set := func(col string, v any, ok bool) {
 		if ok {
@@ -304,14 +318,15 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 	set("name", in.Name, in.Name != nil)
 	set("description", in.Description, in.Description != nil)
 	set("grade", in.Grade, in.Grade != nil)
-	set("inspired_by", in.InspiredBy, in.InspiredBy != nil)
+	set("inspired_by", emptyToNil(in.InspiredBy), in.InspiredBy != nil)
 	if err := checkAudience(in.Audience); err != nil {
 		return nil, err
 	}
 	set("audience", emptyToNil(in.Audience), in.Audience != nil)
+	var occasions repository.Occasions
 	if in.Occasions != nil {
-		occasions, err := repository.NormalizeOccasions(*in.Occasions)
-		if err != nil {
+		var err error
+		if occasions, err = repository.NormalizeOccasions(*in.Occasions); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 		}
 		upd["occasions"] = occasions
@@ -330,11 +345,24 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 		if err := tx.First(&p, id).Error; err != nil {
 			return notFound("product", id, err)
 		}
-		if p.Kind != repository.ProductKindPerfume && (emptyToNil(in.Audience) != nil || (in.Occasions != nil && len(upd["occasions"].(repository.Occasions)) > 0)) {
+		if p.Kind != repository.ProductKindPerfume && (emptyToNil(in.Audience) != nil || len(occasions) > 0) {
 			return fmt.Errorf("%w: audience dan occasions hanya untuk produk parfum", ErrValidation)
+		}
+		oldName := p.Name
+		renamed := in.Name != nil && *in.Name != oldName
+		if renamed && p.Kind == repository.ProductKindPerfume && utf8.RuneCountInString(*in.Name) > 100 {
+			return fmt.Errorf("%w: nama parfum paling panjang 100 karakter", ErrValidation)
+		}
+		if textsChanged(&p, in, occasions) {
+			upd["texts_edited_at"] = time.Now()
 		}
 		if err := tx.Model(&p).Updates(upd).Error; err != nil {
 			return fmt.Errorf("%w: %v", ErrValidation, err) // mis. CHECK constraint (label aroma sama)
+		}
+		if renamed && p.Kind == repository.ProductKindPerfume {
+			if err := tx.Model(&repository.Scent{}).Where("product_id = ? AND name = ?", id, oldName).Update("name", *in.Name).Error; err != nil {
+				return fmt.Errorf("%w: %v", ErrValidation, err)
+			}
 		}
 		return nil
 	})
@@ -342,6 +370,20 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 		return nil, err
 	}
 	return AdminGetProduct(id)
+}
+
+func textsChanged(p *repository.Product, in *ProductPatch, occasions repository.Occasions) bool {
+	text := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	differs := func(next, current *string) bool { return next != nil && *next != text(current) }
+	return differs(in.Name, &p.Name) || differs(in.Description, &p.Description) ||
+		differs(in.InspiredBy, p.InspiredBy) || differs(in.Audience, p.Audience) ||
+		differs(in.NotePrimary, p.NotePrimary) || differs(in.NoteSecondary, p.NoteSecondary) ||
+		(in.Occasions != nil && !slices.Equal(occasions, p.Occasions))
 }
 
 // ---------------------------------------------------------------- wangian

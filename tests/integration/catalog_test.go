@@ -232,7 +232,7 @@ func TestScentOutOfStockSurvivesSeedAndMigration(t *testing.T) {
 	sid := scalar[uint](t, "select id from scents where code = 'lavender'")
 	r := call(t, "PATCH", fmt.Sprintf("/api/v1/admin/scents/%d", sid), owner, map[string]any{"out_of_stock": true})
 	check(t, "tandai bibit Lavender habis", r.Status == 200 && r.Data()["out_of_stock"] == true, r.Status, string(r.Raw))
-	if _, err := seeders.SeedCatalog(config.DB, seedData(t), false); err != nil {
+	if _, err := seeders.SeedCatalog(config.DB, seedData(t), seeders.SeedOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	check(t, "seed ulang: tanda bibit habis tetap, wangian tetap aktif",
@@ -290,7 +290,7 @@ func TestSeedKeepsPerfumePricesSetByAdmin(t *testing.T) {
 		{Line: 1, ScentCode: "lavender", VolumeML: 30, Concentration: "campur", SpecialPrice: &fromCSV},
 		{Line: 2, ScentCode: "lavender", VolumeML: 50, Concentration: "murni", SpecialPrice: &onlyInCSV},
 	}
-	rep, err := seeders.SeedCatalog(config.DB, data, false)
+	rep, err := seeders.SeedCatalog(config.DB, data, seeders.SeedOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,6 +309,113 @@ func TestSeedKeepsPerfumePricesSetByAdmin(t *testing.T) {
 	}
 	check(t, "website: harga mengikuti tarif, harga botol, dan harga khusus dari admin",
 		price("lavender-20-campur") == 1900*20+5000 && price("lavender-30-murni") == 3700*30+6500 && price("lavender-30-campur") == 51000, string(r.Raw))
+}
+
+func TestSeedKeepsTextsAndGeneralPricesSetByAdmin(t *testing.T) {
+	resetData(t)
+	owner := ownerToken(t)
+	product := func(code string) uint { return scalar[uint](t, "select id from products where code = ?", code) }
+	path := func(code string) string { return fmt.Sprintf("/api/v1/admin/products/%d", product(code)) }
+	texts := func(code string) string {
+		return scalar[string](t, `select concat_ws('|', name, description, coalesce(inspired_by, '-'), coalesce(audience, '-'), occasions::text, note_primary, note_secondary)
+			from products where code = ?`, code)
+	}
+	scentName := func(code string) string {
+		return scalar[string](t, "select s.name from scents s join products p on p.id = s.product_id where p.code = ?", code)
+	}
+	edited := func(code string) bool {
+		return scalar[bool](t, "select texts_edited_at is not null from products where code = ?", code)
+	}
+	fromCSV := texts("lavender")
+
+	r := call(t, "PATCH", path("lavender"), owner, map[string]any{"name": "   "})
+	check(t, "nama kosong ditolak", r.Status == 400, r.Status, string(r.Raw))
+	r = call(t, "PATCH", path("lavender"), owner, map[string]any{"name": strings.Repeat("a", 101)})
+	check(t, "nama parfum lebih dari 100 karakter ditolak", r.Status == 400, r.Status, string(r.Raw))
+	r = call(t, "PATCH", path("lavender"), owner, map[string]any{"name": "Lavender", "audience": "unisex", "occasions": []string{"ibadah", "harian", "santai", "kantor"}})
+	check(t, "simpan tanpa perubahan: tidak ditandai", r.Status == 200 && !edited("lavender") && r.Data()["texts_edited_at"] == nil, r.Status, string(r.Raw))
+
+	r = call(t, "PATCH", path("lavender"), owner, map[string]any{
+		"name": " Lavender Prancis ", "description": "Lavender yang lebih manis.", "inspired_by": " Contoh Wangi ",
+		"audience": "wanita", "occasions": []string{"malam", "harian"}, "note_primary": "woody", "note_secondary": "musk"})
+	check(t, "admin mengubah teks Lavender", r.Status == 200 && r.Data()["name"] == "Lavender Prancis" && r.Data()["inspired_by"] == "Contoh Wangi" &&
+		r.Data()["texts_edited_at"] != nil && j(r.Data()["occasions"]) == `["harian","malam"]`, r.Status, string(r.Raw))
+	fromAdmin := texts("lavender")
+	check(t, "teks tersimpan", fromAdmin == `Lavender Prancis|Lavender yang lebih manis.|Contoh Wangi|wanita|["harian", "malam"]|woody|musk`, fromAdmin)
+	check(t, "wangian yang namanya sama ikut berganti nama", scentName("lavender") == "Lavender Prancis", scentName("lavender"))
+	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
+	check(t, "alamat halaman tetap, nama baru tampil", r.Status == 200 && r.Data()["name"] == "Lavender Prancis", r.Status)
+	stamp := scalar[string](t, "select texts_edited_at::text from products where code = 'lavender'")
+	r = call(t, "PATCH", path("lavender"), owner, map[string]any{"name": "Lavender Prancis", "audience": "wanita"})
+	check(t, "simpan lagi tanpa perubahan: penanda tetap", r.Status == 200 &&
+		scalar[string](t, "select texts_edited_at::text from products where code = 'lavender'") == stamp)
+
+	r = call(t, "PATCH", path("aigner-black"), owner, map[string]any{"inspired_by": ""})
+	check(t, "inspired_by kosong = dihapus", r.Status == 200 && r.Data()["inspired_by"] == nil &&
+		scalar[bool](t, "select inspired_by is null from products where code = 'aigner-black'"), r.Status, string(r.Raw))
+	r = call(t, "PATCH", path("aigner-black"), owner, map[string]any{"name": "Aigner Black Baru"})
+	check(t, "wangian yang namanya berbeda tidak ikut berganti", r.Status == 200 && scentName("aigner-black") == "Black", scentName("aigner-black"))
+
+	r = call(t, "PATCH", path("botol-spray"), owner, map[string]any{"name": "Botol spray kaca"})
+	check(t, "admin mengubah nama produk umum", r.Status == 200 && edited("botol-spray"), r.Status, string(r.Raw))
+	bottle := scalar[uint](t, "select id from variants where product_id = ?", product("botol-spray"))
+	pouch := scalar[uint](t, "select id from variants where product_id = ?", product("kantong-kain-dacron"))
+	r = call(t, "PATCH", "/api/v1/admin/variants", owner, map[string]any{"variants": []map[string]any{
+		{"id": bottle, "price": 6500}, {"id": pouch, "is_active": false}}})
+	check(t, "admin mengubah harga botol spray dan berhenti menjual kantong", r.Status == 200, r.Status, string(r.Raw))
+
+	data := seedData(t)
+	for i := range data.Scents {
+		if data.Scents[i].GroupCode == "1000-bunga" {
+			data.Scents[i].Group = "Seribu Bunga"
+		}
+	}
+	rep, err := seeders.SeedCatalog(config.DB, data, seeders.SeedOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "seed ulang: teks Lavender dari admin tetap", texts("lavender") == fromAdmin && scentName("lavender") == "Lavender Prancis", texts("lavender"))
+	check(t, "seed ulang: produk yang tidak disentuh admin mengikuti CSV",
+		scalar[string](t, "select name from products where code = '1000-bunga'") == "Seribu Bunga" && !edited("1000-bunga"))
+	check(t, "seed ulang: nama produk umum dari admin tetap", scalar[string](t, "select name from products where code = 'botol-spray'") == "Botol spray kaca")
+	check(t, "seed ulang: harga produk umum dari admin tetap", scalar[int64](t, "select price from variants where id = ?", bottle) == 6500)
+	check(t, "seed ulang: pilihan yang dimatikan admin tetap mati, harganya tetap",
+		scalar[bool](t, "select not is_active and price = 1000 from variants where id = ?", pouch))
+	check(t, "laporan: 3 produk teksnya dipertahankan, 1 harga tidak ditimpa",
+		j(rep.TextsKept) == `["aigner-black","lavender","botol-spray"]` && rep.PricesKept == 1 && rep.TextsOverwritten == 0, j(rep.TextsKept), rep.PricesKept)
+
+	rep, err = seeders.SeedCatalog(config.DB, seedData(t), seeders.SeedOptions{OverwriteTexts: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(t, "-timpa-teks: Lavender kembali ke isi CSV dan tidak lagi ditandai",
+		texts("lavender") == fromCSV && scentName("lavender") == "Lavender" && !edited("lavender"), texts("lavender"))
+	check(t, "-timpa-teks: nama produk umum kembali, harganya tetap dari admin",
+		scalar[string](t, "select name from products where code = 'botol-spray'") == "Botol spray" &&
+			scalar[int64](t, "select price from variants where id = ?", bottle) == 6500)
+	check(t, "laporan -timpa-teks: 3 produk ditimpa", rep.TextsOverwritten == 3 && len(rep.TextsKept) == 0, rep.TextsOverwritten, j(rep.TextsKept))
+
+	ctx := context.Background()
+	sqlDB, err := config.DB.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mig, err := migrations.NewProvider(sqlDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	col := func() int {
+		return scalar[int](t, "select count(*) from information_schema.columns where table_name = 'products' and column_name = 'texts_edited_at'")
+	}
+	if _, err := mig.DownTo(ctx, 6); err != nil {
+		t.Fatal(err)
+	}
+	check(t, "00007 down: kolom texts_edited_at hilang", col() == 0)
+	if _, err := mig.Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(t, "00007 up: kolom kembali", col() == 1)
+	resetData(t)
 }
 
 func TestHTTPHardening(t *testing.T) {

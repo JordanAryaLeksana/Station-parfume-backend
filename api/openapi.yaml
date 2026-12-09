@@ -714,7 +714,12 @@ paths:
       - Admin Katalog
       summary: Ubah produk
       operationId: patch_api_v1_admin_products_id
-      description: '**Peran:** owner, admin.'
+      description: |-
+        **Peran:** owner, admin.
+
+        Hanya field yang dikirim yang diubah. Kalau teks produk (nama, deskripsi, inspired_by, audience, occasions, label aroma) benar-benar berubah, `texts_edited_at` diisi dan seeder tidak lagi menimpa teks produk itu dari CSV.
+
+        Mengganti nama parfum tidak mengubah `slug` (alamat halaman). Wangian yang namanya sama dengan nama lama produk ikut berganti nama, supaya nama di keranjang dan pesanan tetap cocok; wangian yang namanya berbeda tidak diubah.
       security:
       - bearerAuth: []
       parameters:
@@ -2196,6 +2201,10 @@ components:
           - archived
         sort_order:
           type: integer
+        texts_edited_at:
+          type: string
+          format: date-time
+          description: Terisi setelah teks produk (nama, deskripsi, inspired_by, audience, occasions, label aroma) diubah lewat PATCH /admin/products/{id}. Seeder tidak lagi menimpa teks produk ini, kecuali dijalankan dengan -timpa-teks
         created_at:
           type: string
           format: date-time
@@ -3614,6 +3623,10 @@ components:
           - archived
         sort_order:
           type: integer
+        texts_edited_at:
+          type: string
+          format: date-time
+          description: Terisi setelah teks produk (nama, deskripsi, inspired_by, audience, occasions, label aroma) diubah lewat PATCH /admin/products/{id}. Seeder tidak lagi menimpa teks produk ini, kecuali dijalankan dengan -timpa-teks
         created_at:
           type: string
           format: date-time
@@ -4004,6 +4017,7 @@ components:
           format: int64
         name:
           type: string
+          description: Tidak boleh kosong; spasi di awal dan akhir dibuang. Parfum paling panjang 100 karakter, produk umum 255
         description:
           type: string
         grade:
@@ -4013,6 +4027,7 @@ components:
           - exclusive
         inspired_by:
           type: string
+          description: String kosong = dikosongkan
         audience:
           type: string
           description: Untuk siapa (hanya parfum); string kosong = dikosongkan

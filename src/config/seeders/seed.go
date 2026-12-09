@@ -3,6 +3,8 @@ package seeders
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"backend/src/catalog"
 	"backend/src/repository"
@@ -32,17 +34,26 @@ type CatalogReport struct {
 	Archived                                      int // produk/wangian yang tidak ada lagi di CSV (dinonaktifkan)
 	Unpriced                                      int // wangian aktif tanpa tarif + produk umum tanpa harga (tidak tampil)
 	Renamed                                       int
+	TextsKept                                     []string
+	TextsOverwritten                              int
 }
 
-// ErrDryRun dikembalikan SeedCatalog saat dryRun=true; semua perubahan di-rollback.
+type SeedOptions struct {
+	DryRun         bool
+	OverwriteTexts bool
+}
+
+// ErrDryRun dikembalikan SeedCatalog saat DryRun=true; semua perubahan di-rollback.
 var ErrDryRun = errors.New("dry run: semua perubahan di-rollback")
 
 // SeedCatalog meng-upsert semua data dalam SATU transaksi; kalau ada error,
 // tidak ada yang tersimpan. Tidak ada yang dihapus: produk/wangian yang tidak
 // ada lagi di CSV hanya dinonaktifkan. Varian yang tidak disebut di varian_parfum.csv
-// dan kolom yang kosong tidak diubah. Harga parfum (tarif per ml, harga botol,
-// harga khusus) diatur dari halaman admin: CSV hanya mengisi yang masih kosong.
-func SeedCatalog(db *gorm.DB, d CatalogData, dryRun bool) (*CatalogReport, error) {
+// dan kolom yang kosong tidak diubah. Harga (tarif per ml, harga botol, harga
+// khusus, harga produk umum) diatur dari halaman admin: CSV hanya mengisi yang
+// masih kosong. Teks produk yang sudah diubah dari halaman admin tidak ditimpa,
+// kecuali dengan OverwriteTexts.
+func SeedCatalog(db *gorm.DB, d CatalogData, opts SeedOptions) (*CatalogReport, error) {
 	rep := &CatalogReport{}
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if err := applyRenames(tx, d.Renames, rep); err != nil {
@@ -60,7 +71,7 @@ func SeedCatalog(db *gorm.DB, d CatalogData, dryRun bool) (*CatalogReport, error
 		for _, sz := range sizes {
 			sizeIDs[sz.VolumeML] = sz.ID
 		}
-		scentIDs, err := upsertPerfumes(tx, d.Scents, catIDs, sizeIDs, rep)
+		scentIDs, err := upsertPerfumes(tx, d.Scents, catIDs, sizeIDs, opts, rep)
 		if err != nil {
 			return err
 		}
@@ -71,7 +82,7 @@ func SeedCatalog(db *gorm.DB, d CatalogData, dryRun bool) (*CatalogReport, error
 		if err := applyPerfumeVariants(tx, d.Variants, variants, rep); err != nil {
 			return err
 		}
-		if err := upsertGeneral(tx, d.General, catIDs, rep); err != nil {
+		if err := upsertGeneral(tx, d.General, catIDs, opts, rep); err != nil {
 			return err
 		}
 		var noRate, noPrice int64
@@ -84,7 +95,7 @@ func SeedCatalog(db *gorm.DB, d CatalogData, dryRun bool) (*CatalogReport, error
 			return err
 		}
 		rep.Unpriced = int(noRate + noPrice)
-		if dryRun {
+		if opts.DryRun {
 			return ErrDryRun
 		}
 		return nil
@@ -264,13 +275,14 @@ func upsertSizes(tx *gorm.DB, rows []SizeRow, rep *CatalogReport) ([]repository.
 
 // upsertPerfumes: 1 group_code = 1 produk parfum, 1 baris = 1 wangian.
 // Mengembalikan kode wangian → id.
-func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeIDs map[int]uint, rep *CatalogReport) (map[string]uint, error) {
+func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeIDs map[int]uint, opts SeedOptions, rep *CatalogReport) (map[string]uint, error) {
 	scentIDs := map[string]uint{}
 	if len(rows) == 0 {
 		return scentIDs, nil
 	}
 	productIDs := map[string]uint{}
 	inProduct := map[string]int{}
+	textsKept := map[string]bool{}
 	for _, r := range rows {
 		pid, ok := productIDs[r.GroupCode]
 		if !ok {
@@ -292,20 +304,25 @@ func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeID
 				if p.Kind != repository.ProductKindPerfume {
 					return nil, fmt.Errorf("wangian.csv baris %d: group_code %s sudah dipakai produk umum", r.Line, r.GroupCode)
 				}
-				fields := map[string]any{"category_id": catID, "name": r.Group, "slug": r.GroupCode,
-					"grade": grade, "note_primary": n1, "note_secondary": n2,
-					"status": status, "sort_order": len(productIDs)}
+				fields := map[string]any{"category_id": catID, "slug": r.GroupCode,
+					"grade": grade, "status": status, "sort_order": len(productIDs)}
+				texts := map[string]any{"name": r.Group, "note_primary": n1, "note_secondary": n2}
 				if r.InspiredBy != nil {
-					fields["inspired_by"] = strPtr(*r.InspiredBy)
+					texts["inspired_by"] = strPtr(*r.InspiredBy)
 				}
 				if r.Audience != nil {
-					fields["audience"] = *r.Audience
+					texts["audience"] = *r.Audience
 				}
 				if r.Occasions != nil {
-					fields["occasions"] = r.Occasions
+					texts["occasions"] = r.Occasions
 				}
 				if r.Description != nil {
-					fields["description"] = *r.Description
+					texts["description"] = *r.Description
+				}
+				if keepTexts(&p, perfumeTextsDiffer(&p, r), opts, fields, rep) {
+					textsKept[r.GroupCode] = true
+				} else {
+					maps.Copy(fields, texts)
 				}
 				err = tx.Model(&p).Updates(fields).Error
 				rep.Products.Updated++
@@ -345,7 +362,10 @@ func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeID
 				return nil, fmt.Errorf("wangian.csv baris %d: code %s sudah milik produk lain; buat code baru", r.Line, r.Code)
 			}
 			// tarif di CSV hanya mengisi tarif yang masih kosong (tarif diatur dari halaman admin)
-			upd := map[string]any{"name": r.Name, "sort_order": order, "is_active": true}
+			upd := map[string]any{"sort_order": order, "is_active": true}
+			if !textsKept[r.GroupCode] {
+				upd["name"] = r.Name
+			}
 			if fillPrice(s.PricePerMLMurni, r.RateMurni, rep) {
 				upd["price_per_ml_murni"] = *r.RateMurni
 			}
@@ -380,6 +400,35 @@ func upsertPerfumes(tx *gorm.DB, rows []ScentRow, catIDs map[string]uint, sizeID
 	}
 	rep.Archived += int(res.RowsAffected)
 	return scentIDs, nil
+}
+
+func keepTexts(p *repository.Product, differs bool, opts SeedOptions, fields map[string]any, rep *CatalogReport) bool {
+	if p.TextsEditedAt == nil {
+		return false
+	}
+	if opts.OverwriteTexts {
+		fields["texts_edited_at"] = nil
+		rep.TextsOverwritten++
+		return false
+	}
+	if differs {
+		rep.TextsKept = append(rep.TextsKept, p.Code)
+	}
+	return true
+}
+
+func perfumeTextsDiffer(p *repository.Product, r ScentRow) bool {
+	text := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	return p.Name != r.Group || text(p.NotePrimary) != r.Note1 || text(p.NoteSecondary) != r.Note2 ||
+		(r.InspiredBy != nil && text(p.InspiredBy) != *r.InspiredBy) ||
+		(r.Audience != nil && text(p.Audience) != *r.Audience) ||
+		(r.Occasions != nil && !slices.Equal(p.Occasions, r.Occasions)) ||
+		(r.Description != nil && p.Description != *r.Description)
 }
 
 func variantKey(scentCode string, ml int, conc string) string {
@@ -472,7 +521,8 @@ func fillPrice(current, fromCSV *int64, rep *CatalogReport) bool {
 
 // applyVariant menerapkan 1 baris CSV ke varian. Kolom kosong = TIDAK diubah,
 // jadi harga/stok yang sudah diisi admin lewat API tidak terhapus saat seeder
-// dijalankan ulang. Produk umum: harga diisi → varian aktif (activateOnPrice).
+// dijalankan ulang. Produk umum: harga yang masih kosong diisi → varian aktif
+// (activateOnPrice); harga yang sudah ada tidak ditimpa.
 func applyVariant(tx *gorm.DB, id uint, price, compare *int64, active *bool, stock *int, activateOnPrice bool, rep *CatalogReport) error {
 	upd := map[string]any{}
 	if price != nil {
@@ -505,7 +555,7 @@ func applyVariant(tx *gorm.DB, id uint, price, compare *int64, active *bool, sto
 	return nil
 }
 
-func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, rep *CatalogReport) error {
+func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, opts SeedOptions, rep *CatalogReport) error {
 	productIDs := map[string]uint{}
 	for i, r := range rows {
 		pid, ok := productIDs[r.ProductCode]
@@ -523,8 +573,12 @@ func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, rep *
 				if p.Kind != repository.ProductKindGeneral {
 					return fmt.Errorf("produk_umum.csv baris %d: product_code %s sudah dipakai produk parfum", r.Line, r.ProductCode)
 				}
-				err = tx.Model(&p).Updates(map[string]any{"category_id": catID, "name": r.ProductName, "slug": r.ProductCode,
-					"weight_gram": r.WeightGram, "status": repository.ProductStatusActive, "sort_order": 1000 + len(productIDs)}).Error
+				fields := map[string]any{"category_id": catID, "slug": r.ProductCode,
+					"weight_gram": r.WeightGram, "status": repository.ProductStatusActive, "sort_order": 1000 + len(productIDs)}
+				if !keepTexts(&p, p.Name != r.ProductName, opts, fields, rep) {
+					fields["name"] = r.ProductName
+				}
+				err = tx.Model(&p).Updates(fields).Error
 				rep.Products.Updated++
 			} else {
 				// Produk umum = barang jadi → stok dihitung (bisa dimatikan admin per produk).
@@ -564,7 +618,11 @@ func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, rep *
 		default:
 			return err
 		}
-		if err := applyVariant(tx, v.ID, r.Price, nil, r.Active, r.Stock, true, rep); err != nil {
+		price := r.Price
+		if !fillPrice(v.Price, price, rep) {
+			price = nil
+		}
+		if err := applyVariant(tx, v.ID, price, nil, r.Active, r.Stock, true, rep); err != nil {
 			return fmt.Errorf("produk_umum.csv baris %d: %w", r.Line, err)
 		}
 	}
