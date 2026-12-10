@@ -52,6 +52,14 @@ func ConflictError(c *gin.Context, message string) {
 	})
 }
 
+func GoneError(c *gin.Context, message string) {
+	c.AbortWithStatusJSON(http.StatusGone, gin.H{
+		"error":   "Gone",
+		"message": message,
+		"status":  http.StatusGone,
+	})
+}
+
 func UnprocessableEntityError(c *gin.Context, message string) {
 	c.AbortWithStatusJSON(http.StatusUnprocessableEntity, gin.H{
 		"error":   "Unprocessable Entity",

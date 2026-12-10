@@ -1207,6 +1207,54 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/DefaultError'
+  /api/v1/auth/forgot-password:
+    get:
+      tags:
+      - Auth
+      summary: Apakah kata sandi baru lewat email aktif
+      operationId: get_api_v1_auth_forgot_password
+      description: true kalau SMTP_* dan FRONTEND_URL terisi. Selama false, halaman lupa kata sandi mengarahkan pembeli ke WhatsApp dan POST menjawab 503.
+      security: []
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForgotPasswordStatusEnvelope'
+        default:
+          $ref: '#/components/responses/DefaultError'
+    post:
+      tags:
+      - Auth
+      summary: Kirim tautan untuk membuat kata sandi baru
+      operationId: post_api_v1_auth_forgot_password
+      description: |-
+        Rate limit 5 per 15 menit per IP. Jawabannya sama untuk email apa pun, terdaftar atau tidak, dan email dikirim di latar belakang, jadi jawaban dan waktunya tidak membedakan akun.
+        Tautan hanya dikirim untuk akun pembeli yang memakai kata sandi (bukan akun Google, bukan staf), paling banyak sekali per 2 menit per akun, ke FRONTEND_URL/atur-password#token=<token>. Token di fragment, jadi tidak terkirim ke server mana pun saat halaman dibuka. Token berlaku 30 menit, sekali pakai, dan hanya tautan terbaru yang berlaku.
+        503 = email belum dikonfigurasi.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ForgotPasswordRequest'
+      responses:
+        '200':
+          description: Diterima (email terkirim hanya kalau akunnya memenuhi syarat)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+        default:
+          $ref: '#/components/responses/DefaultError'
   /api/v1/auth/google:
     get:
       tags:
@@ -1393,6 +1441,37 @@ paths:
           $ref: '#/components/responses/Conflict'
         '429':
           $ref: '#/components/responses/TooManyRequests'
+        default:
+          $ref: '#/components/responses/DefaultError'
+  /api/v1/auth/reset-password:
+    post:
+      tags:
+      - Auth
+      summary: Simpan kata sandi baru dari tautan email
+      operationId: post_api_v1_auth_reset_password
+      description: Rate limit 10/menit per IP. Kata sandi diperiksa dulu, jadi kata sandi yang ditolak (400) tidak memakai tokennya. Token dipakai sekali. Kata sandi baru mencabut semua sesi akun itu; pembeli masuk lagi dengan kata sandi baru.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetPasswordRequest'
+      responses:
+        '200':
+          description: Kata sandi baru tersimpan
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '410':
+          $ref: '#/components/responses/Gone'
+        '429':
+          $ref: '#/components/responses/TooManyRequests'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/cart:
@@ -2232,6 +2311,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Error'
+    Gone:
+      description: Tautan sudah tidak berlaku (kedaluwarsa, sudah dipakai, atau sudah diganti tautan yang lebih baru)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     TooManyRequests:
       description: Terlalu banyak percobaan; lihat header Retry-After
       content:
@@ -2776,6 +2861,38 @@ components:
       - message
       - status
       description: Bentuk semua response error.
+      additionalProperties: false
+    ForgotPasswordRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: budi@example.com
+      required:
+      - email
+      additionalProperties: false
+    ForgotPasswordStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: false = SMTP_* atau FRONTEND_URL belum diisi
+      required:
+      - enabled
+      additionalProperties: false
+    ForgotPasswordStatusEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+          example: OK
+        data:
+          $ref: '#/components/schemas/ForgotPasswordStatus'
+      required:
+      - message
+      - data
       additionalProperties: false
     GeneralVariantInput:
       type: object
@@ -4361,6 +4478,22 @@ components:
       - role
       - sub
       - provider
+      additionalProperties: false
+    ResetPasswordRequest:
+      type: object
+      properties:
+        token:
+          type: string
+          maxLength: 100
+          description: Dari fragment tautan email (#token=...)
+        password:
+          type: string
+          minLength: 8
+          maxLength: 72
+          format: password
+      required:
+      - token
+      - password
       additionalProperties: false
     Scent:
       type: object

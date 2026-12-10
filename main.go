@@ -6,6 +6,7 @@ import (
 	paymentservices "backend/src/modules/payment/services"
 	"backend/src/routes"
 	authhandler "backend/src/utils/AuthHandler"
+	"backend/src/utils/mail"
 	"context"
 	"errors"
 	"flag"
@@ -57,6 +58,14 @@ func main() {
 	// jalan tapi endpoint bayar & webhook menjawab 503.
 	if err := paymentservices.ConfigureFromEnv(); err != nil {
 		log.Printf("PERINGATAN pembayaran: %v", err)
+	}
+	switch err := mail.ConfigureFromEnv(); {
+	case err != nil:
+		log.Printf("PERINGATAN email: %v", err)
+	case !mail.Enabled():
+		log.Println("Email belum dikonfigurasi (SMTP_* kosong): halaman lupa kata sandi mengarahkan ke WhatsApp")
+	case authhandler.FrontendURL() == "":
+		log.Println("PERINGATAN email: FRONTEND_URL kosong, jadi tautan kata sandi baru tidak bisa dibuat")
 	}
 	origins, err := config.CORSOrigins()
 	if err != nil {
