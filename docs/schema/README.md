@@ -7,6 +7,14 @@
 | [`../../src/catalog/`](../../src/catalog/) | Aturan bersama: varian tampil dan bisa dibeli atau tidak, harga, stok tersedia, `SetStock`, "buat kombinasi" |
 | [`../../src/config/seeders/`](../../src/config/seeders/) + [`../../seed/`](../../seed/) | Seeder dari CSV (`go run ./seed`), lihat [`seed/README.md`](../../seed/README.md) |
 
+**Update hapus produk dari admin (2026-12-10):** kolom `products.removed_at` (migrasi `00009`).
+
+- `DELETE /admin/products/:id` (owner, admin) mengarsipkan produk (`status = archived`) dan mengisi `removed_at`, dalam satu `UPDATE`. Berlaku untuk semua produk, termasuk yang dari CSV. Produk yang sudah dihapus menjawab 200 tanpa perubahan.
+- Baris produk, wangian, varian, foto, dan stoknya tidak disentuh, jadi pesanan, pembayaran, riwayat stok, dan isi tas yang menyebutnya tetap utuh. Varian produk yang diarsipkan tidak bisa dibeli (`catalog.Listed`), dan tas menampilkannya sebagai tidak tersedia.
+- Kode dan slug tetap terpakai: produk baru dengan nama yang sama dijawab 409, dan baris CSV dengan kode itu tidak membuat produk baru.
+- Seeder melewati produk yang bertanda `removed_at`, beserta wangian, ukuran, dan varian CSV-nya, dan menyebut kodenya di laporan (`CatalogReport.Removed`).
+- Menghidupkan lagi: `PATCH /admin/products/:id` dengan `status` `active` atau `draft` mengosongkan `removed_at`. Halaman admin tidak punya tombolnya.
+
 **Update pilihan barang dari admin (2026-12-10):** tanpa migrasi.
 
 - `POST /admin/products/:id/variants` menambah satu pilihan ke produk umum, dengan harga dan stok awal (`stock_movements` `initial`), di urutan paling akhir (`sort_order` terbesar + 1).
@@ -123,6 +131,7 @@ erDiagram
         varchar status "draft|active|archived"
         bool seed_managed "false = dibuat dari admin"
         timestamptz texts_edited_at "teks diubah dari admin"
+        timestamptz removed_at "dihapus dari admin"
     }
     scents {
         bigint id PK

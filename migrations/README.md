@@ -13,6 +13,7 @@ File `*.sql` di folder ini di-embed ke binary, jadi tidak perlu install CLI goos
 | `00006_scent_out_of_stock.sql` | `scents.out_of_stock`: bibit wangian sedang habis. Parfumnya tetap tampil di website sebagai stok habis dan tidak bisa dibeli. `scents.is_active = false` tetap berarti disembunyikan |
 | `00007_product_texts_edited.sql` | `products.texts_edited_at`: terisi setelah teks produk diubah dari halaman admin. Seeder tidak menimpa teks produk yang bertanda ini, kecuali dengan `-timpa-teks` |
 | `00008_product_seed_managed.sql` | `products.seed_managed`: `true` untuk produk dari CSV (semua baris lama), `false` untuk produk yang dibuat dari halaman admin. Seeder hanya mengarsipkan produk yang bertanda `true` |
+| `00009_product_removed.sql` | `products.removed_at`: terisi saat produk dihapus dari halaman admin (`DELETE /admin/products/:id`). Produknya diarsipkan, dan seeder tidak memunculkannya lagi walaupun barisnya masih ada di CSV |
 
 ## Perintah
 
