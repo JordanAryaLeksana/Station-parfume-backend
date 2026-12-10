@@ -114,6 +114,15 @@ func UnitPrice(v *repository.Variant) int64 {
 	return price.Total
 }
 
+func PerfumeSortOrder(db *gorm.DB, name string) (int, error) {
+	var before int64
+	err := db.Model(&repository.Product{}).
+		Where(`kind = ? AND seed_managed AND status <> ? AND lower(name) COLLATE "C" <= lower(?) COLLATE "C"`,
+			repository.ProductKindPerfume, repository.ProductStatusArchived, name).
+		Count(&before).Error
+	return int(before) - 1, err
+}
+
 // SizesForProduct: ukuran aktif yang dijual untuk 1 produk parfum — daftar
 // khusus di product_sizes kalau ada, kalau tidak semua ukuran default.
 func SizesForProduct(db *gorm.DB, productID uint) ([]repository.Size, error) {

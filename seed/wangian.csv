@@ -4,7 +4,8 @@
 # Regular dan Exclusive dengan nama sama adalah 2 parfum berbeda (code beda, alamat beda: bacarat / bacarat-exclusive).
 # inspired_by = teks setelah "Inspired by" di website: tampil ke pembeli dan ikut pencarian. Kosong = tidak ditampilkan.
 # Harga = tarif per ml × ukuran + harga botol (sizes.csv). tarif_murni = "bibit", tarif_campur = "parfum".
-# tarif kosong = tidak diubah (wangian baru tanpa tarif tidak dijual). ukuran kosong = ukuran default (sizes.csv),
+# tarif hanya mengisi wangian baru atau yang tarifnya masih kosong; tarif yang sudah ada diubah dari halaman admin
+# (wangian tanpa tarif tidak dijual). ukuran kosong = ukuran default (sizes.csv),
 # isi mis. "10;15;30" untuk ukuran khusus produk itu. aktif "tidak" = produk disimpan sebagai draft.
 # image = nama file foto; sementara masih poster grup lama sampai foto per parfum datang.
 # group_code/code = kunci stabil (code juga kunci varian_parfum.csv); kalau harus diganti, daftarkan di internal/ganti-nama.csv (lihat README).

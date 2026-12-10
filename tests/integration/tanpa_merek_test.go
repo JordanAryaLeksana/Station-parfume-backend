@@ -76,22 +76,22 @@ func TestAudienceOccasions(t *testing.T) {
 		"category_id": catID, "name": "Uji Umum", "audience": "pria"}).Status == 400)
 
 	data := seedData(t)
-	row := scentRow(t, data, "lavender")
+	row := scentRow(t, data, "1000-bunga")
 	aud, desc := "unisex", "Deskripsi uji dari CSV."
 	row.Audience, row.Occasions, row.Description = &aud, []string{"santai", "ibadah"}, &desc
-	if _, err := seeders.SeedCatalog(config.DB, data, false); err != nil {
+	if _, err := seeders.SeedCatalog(config.DB, data, seeders.SeedOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
-	check(t, "seed mengisi untuk, cocok untuk, deskripsi dari CSV", r.Data()["audience"] == "unisex" &&
+	r = call(t, "GET", "/api/v1/products/1000-bunga", "", nil)
+	check(t, "seed mengisi untuk, cocok untuk, deskripsi dari CSV untuk parfum yang belum diubah admin", r.Data()["audience"] == "unisex" &&
 		slices.Equal(strs(r.Data()["occasions"]), []string{"santai", "ibadah"}) && r.Data()["description"] == desc, string(r.Raw))
 	data = seedData(t)
-	row = scentRow(t, data, "lavender")
+	row = scentRow(t, data, "1000-bunga")
 	row.Audience, row.Occasions, row.Description = nil, nil, nil
-	if _, err := seeders.SeedCatalog(config.DB, data, false); err != nil {
+	if _, err := seeders.SeedCatalog(config.DB, data, seeders.SeedOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	r = call(t, "GET", "/api/v1/products/lavender", "", nil)
+	r = call(t, "GET", "/api/v1/products/1000-bunga", "", nil)
 	check(t, "kolom CSV kosong = tidak diubah", r.Data()["audience"] == "unisex" && r.Data()["description"] == desc, string(r.Raw))
 }
 
@@ -135,7 +135,7 @@ func TestRenameInPlace(t *testing.T) {
 		return data
 	}
 
-	rep, err := seeders.SeedCatalog(config.DB, renamed(), false)
+	rep, err := seeders.SeedCatalog(config.DB, renamed(), seeders.SeedOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,13 +155,13 @@ func TestRenameInPlace(t *testing.T) {
 	check(t, "isi tas tetap (varian sama, nama baru)", r.Status == 200 && len(items) == 1 &&
 		num(items[0].(map[string]any)["variant_id"]) == float64(vid), string(r.Raw))
 
-	rep, err = seeders.SeedCatalog(config.DB, renamed(), false)
+	rep, err = seeders.SeedCatalog(config.DB, renamed(), seeders.SeedOptions{})
 	check(t, "seed ulang tidak mengubah apa-apa", err == nil && rep.Renamed == 0 && rep.Products.Created == 0 && rep.Archived == 0, err, fmt.Sprintf("%+v", rep))
 
 	resetData(t)
 	data := seedData(t)
 	data.Renames = []seeders.RenameRow{{Line: 2, Kind: seeders.RenameProduct, From: "lavender", To: "cuddle"}}
-	_, err = seeders.SeedCatalog(config.DB, data, false)
+	_, err = seeders.SeedCatalog(config.DB, data, seeders.SeedOptions{})
 	check(t, "code baru yang sudah dipakai → error, semua di-rollback", err != nil &&
 		scalar[int](t, "select count(*) from products where code = 'lavender'") == 1, err)
 }

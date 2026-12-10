@@ -8,6 +8,7 @@
 //
 //	go run ./seed -dry-run        # cek dulu, semua di-rollback
 //	go run ./seed                 # simpan
+//	go run ./seed -timpa-teks     # teks produk dari CSV menimpa yang diubah dari halaman admin
 //	go run ./seed -admin          # HANYA buat akun owner dari ADMIN_NAME/ADMIN_EMAIL/ADMIN_PASSWORD
 //
 // Lihat seed/README.md untuk format CSV.
@@ -38,6 +39,7 @@ func main() {
 	dir := flag.String("dir", "seed", "folder berisi categories.csv, sizes.csv, wangian.csv, varian_parfum.csv, produk_umum.csv")
 	dsn := flag.String("dsn", "", "DSN PostgreSQL (default: dari env, sama seperti server)")
 	dryRun := flag.Bool("dry-run", false, "jalankan semua lalu rollback (tidak ada yang tersimpan)")
+	overwriteTexts := flag.Bool("timpa-teks", false, "teks produk (nama, deskripsi, inspired by, label aroma, untuk, cocok untuk) dari CSV menimpa yang sudah diubah dari halaman admin")
 	withAdmin := flag.Bool("admin", false, "hanya buat akun owner (staf dengan semua akses) dari env ADMIN_NAME, ADMIN_EMAIL, ADMIN_PASSWORD (katalog dilewati)")
 	flag.Parse()
 	if err := checkArgs(flag.Args()); err != nil {
@@ -120,11 +122,26 @@ func main() {
 	fmt.Printf("CSV OK: %d kategori, %d ukuran, %d wangian, %d inspired_by internal, %d pengecualian varian parfum, %d baris produk umum, %d ganti nama\n",
 		len(data.Categories), len(data.Sizes), len(data.Scents), len(brands), len(data.Variants), len(data.General), len(data.Renames))
 
-	rep, err := seeders.SeedCatalog(db, data, *dryRun)
+	rep, err := seeders.SeedCatalog(db, data, seeders.SeedOptions{DryRun: *dryRun, OverwriteTexts: *overwriteTexts})
 	if rep != nil {
 		fmt.Printf("ganti nama: %d\nkategori : %v\nukuran   : %v\nproduk   : %v\nwangian  : %v\nvarian   : %v\n"+
 			"harga khusus/status diterapkan: %d baris, stok berubah: %d varian, dinonaktifkan: %d\n",
 			rep.Renamed, rep.Categories, rep.Sizes, rep.Products, rep.Scents, rep.Variants, rep.PricesApplied, rep.StockChanged, rep.Archived)
+		if rep.PricesKept > 0 {
+			fmt.Printf("CATATAN: %d harga di CSV berbeda dari database dan tidak ditimpa (tarif per ml, harga botol, harga khusus, dan harga produk umum diatur dari halaman admin).\n", rep.PricesKept)
+		}
+		if n := len(rep.TextsKept); n > 0 {
+			fmt.Printf("CATATAN: teks atau nama pilihan %d produk di CSV berbeda dari database dan tidak ditimpa, karena sudah diubah dari halaman admin: %s. Pakai -timpa-teks untuk memaksa isi CSV.\n", n, someCodes(rep.TextsKept))
+		}
+		if n := len(rep.Removed); n > 0 {
+			fmt.Printf("CATATAN: %d produk di CSV sudah dihapus dari halaman admin, jadi tidak dimunculkan lagi: %s. Hapus barisnya dari CSV kalau memang tidak dijual lagi.\n", n, someCodes(rep.Removed))
+		}
+		if rep.TextsOverwritten > 0 {
+			fmt.Printf("CATATAN: teks %d produk yang pernah diubah dari halaman admin sekarang mengikuti CSV lagi (-timpa-teks).\n", rep.TextsOverwritten)
+		}
+		if n := len(rep.Adopted); n > 0 {
+			fmt.Printf("CATATAN: %d produk yang dibuat dari halaman admin sekarang ada di CSV, jadi mulai sekarang tampil atau tidaknya, kategori, dan urutannya mengikuti CSV: %s. Teks dan harganya tetap yang dari halaman admin.\n", n, strings.Join(rep.Adopted, ", "))
+		}
 		if rep.Unpriced > 0 {
 			fmt.Printf("PERINGATAN: %d wangian/produk belum punya tarif atau harga (tidak tampil di website).\n", rep.Unpriced)
 		}
@@ -137,6 +154,14 @@ func main() {
 	default:
 		fmt.Println("Seed selesai.")
 	}
+}
+
+func someCodes(codes []string) string {
+	shown := codes[:min(len(codes), 10)]
+	if len(codes) > len(shown) {
+		return fmt.Sprintf("%s, dan %d lainnya", strings.Join(shown, ", "), len(codes)-len(shown))
+	}
+	return strings.Join(shown, ", ")
 }
 
 // load membaca satu CSV; file yang tidak ada dilewati (dianggap kosong).
@@ -161,8 +186,8 @@ func checkArgs(args []string) error {
 	}
 	hint := ""
 	switch strings.TrimLeft(args[0], "-") {
-	case "admin", "dry-run", "dir", "dsn":
+	case "admin", "dry-run", "dir", "dsn", "timpa-teks":
 		hint = fmt.Sprintf(" — maksud Anda -%s?", strings.TrimLeft(args[0], "-"))
 	}
-	return fmt.Errorf("argumen tidak dikenal: %q%s (pemakaian: go run ./seed [-dry-run] [-admin] [-dir DIR] [-dsn DSN])", args[0], hint)
+	return fmt.Errorf("argumen tidak dikenal: %q%s (pemakaian: go run ./seed [-dry-run] [-timpa-teks] [-admin] [-dir DIR] [-dsn DSN])", args[0], hint)
 }

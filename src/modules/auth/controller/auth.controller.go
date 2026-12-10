@@ -26,6 +26,10 @@ func writeError(c *gin.Context, err error) {
 		httperror.ConflictError(c, services.ErrConflict.Error())
 	case errors.Is(err, services.ErrValidation):
 		httperror.BadRequestError(c, err.Error())
+	case errors.Is(err, services.ErrMailOff):
+		httperror.ServiceUnavailableError(c, services.ErrMailOff.Error())
+	case errors.Is(err, services.ErrResetLink):
+		httperror.GoneError(c, services.ErrResetLink.Error())
 	case errors.Is(err, services.ErrUnavailable):
 		log.Printf("auth: %v", err)
 		httperror.ServiceUnavailableError(c, "Layanan autentikasi sedang bermasalah, coba lagi")
@@ -76,6 +80,36 @@ func LoginAdmin(c *gin.Context) {
 		return
 	}
 	response.OK(c, "Admin Logged In", user)
+}
+
+func ForgotPasswordStatus(c *gin.Context) {
+	response.OK(c, "Forgot Password Status", models.ForgotPasswordStatus{Enabled: services.PasswordResetEnabled()})
+}
+
+func ForgotPassword(c *gin.Context) {
+	var input models.ForgotPasswordRequest
+	if err := c.ShouldBindJSON(&input); err != nil {
+		httperror.BadRequestError(c, "Invalid input data")
+		return
+	}
+	if err := services.RequestPasswordReset(&input); err != nil {
+		writeError(c, err)
+		return
+	}
+	response.OK(c, "Reset Link Requested", nil)
+}
+
+func ResetPassword(c *gin.Context) {
+	var input models.ResetPasswordRequest
+	if err := c.ShouldBindJSON(&input); err != nil {
+		httperror.BadRequestError(c, "Invalid input data")
+		return
+	}
+	if err := services.ResetPassword(&input); err != nil {
+		writeError(c, err)
+		return
+	}
+	response.OK(c, "Password Reset", nil)
 }
 
 func GoogleLogin(c *gin.Context)    { services.HandleGoogleLogin(c) }

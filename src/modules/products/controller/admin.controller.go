@@ -292,6 +292,18 @@ func AdminUpdateImage(c *gin.Context) {
 	response.OK(c, "Image Updated", out)
 }
 
+func AdminDeleteProduct(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	if err := services.AdminRemoveProduct(id); err != nil {
+		writeError(c, err)
+		return
+	}
+	response.OK(c, "Product Deleted", nil)
+}
+
 func AdminDeleteImage(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {

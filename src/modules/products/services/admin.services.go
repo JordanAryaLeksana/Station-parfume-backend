@@ -5,6 +5,8 @@ package services
 //   ukuran × murni/campur dibuat otomatis; harga = tarif × ml + botol) →
 //   3. isi stok produk umum (POST /admin/inventory/adjustments; tercatat di
 //   stock_movements). Harga khusus per varian opsional.
+//   Langkah 1 dan 2 bisa sekali kirim: POST /admin/products dengan "scent" (parfum)
+//   atau "variant" (produk umum: pilihan pertama, harga, dan stok awalnya).
 
 import (
 	"backend/src/catalog"
@@ -14,6 +16,9 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/go-playground/validator/v10"
 	"gorm.io/gorm"
@@ -23,20 +28,22 @@ import (
 var validate = validator.New()
 
 type ProductInput struct {
-	Kind          string   `json:"kind" validate:"required,oneof=perfume general"`
-	CategoryID    uint     `json:"category_id" validate:"required"`
-	Name          string   `json:"name" validate:"required,max=255"`
-	Code          string   `json:"code" validate:"omitempty,max=60"` // kosong = dari nama
-	Description   string   `json:"description"`
-	Grade         *string  `json:"grade" validate:"omitempty,oneof=regular exclusive"`
-	InspiredBy    *string  `json:"inspired_by" validate:"omitempty,max=255"`
-	Audience      *string  `json:"audience"`
-	Occasions     []string `json:"occasions"`
-	NotePrimary   *string  `json:"note_primary"`
-	NoteSecondary *string  `json:"note_secondary"`
-	WeightGram    int      `json:"weight_gram" validate:"gte=0"`
-	TrackStock    *bool    `json:"track_stock"` // kosong: parfum = false (selalu tersedia), produk umum = true
-	Status        string   `json:"status" validate:"omitempty,oneof=draft active archived"`
+	Kind          string               `json:"kind" validate:"required,oneof=perfume general"`
+	CategoryID    uint                 `json:"category_id" validate:"required"`
+	Name          string               `json:"name" validate:"required,max=255"`
+	Code          string               `json:"code" validate:"omitempty,max=60"` // kosong = dari nama
+	Description   string               `json:"description"`
+	Grade         *string              `json:"grade" validate:"omitempty,oneof=regular exclusive"`
+	InspiredBy    *string              `json:"inspired_by" validate:"omitempty,max=255"`
+	Audience      *string              `json:"audience"`
+	Occasions     []string             `json:"occasions"`
+	NotePrimary   *string              `json:"note_primary"`
+	NoteSecondary *string              `json:"note_secondary"`
+	WeightGram    int                  `json:"weight_gram" validate:"gte=0"`
+	TrackStock    *bool                `json:"track_stock"` // kosong: parfum = false (selalu tersedia), produk umum = true
+	Status        string               `json:"status" validate:"omitempty,oneof=draft active archived"`
+	Scent         *ScentInput          `json:"scent"`
+	Variant       *GeneralVariantInput `json:"variant"`
 }
 
 type ProductPatch struct {
@@ -86,9 +93,11 @@ type ProductSizesInput struct {
 
 type GeneralVariantInput struct {
 	Label          *string `json:"label" validate:"omitempty,max=100"`
+	ExistingLabel  *string `json:"existing_label" validate:"omitempty,max=100"`
 	Price          *int64  `json:"price" validate:"omitempty,gt=0"`
 	CompareAtPrice *int64  `json:"compare_at_price" validate:"omitempty,gt=0"`
 	IsActive       bool    `json:"is_active"`
+	Stock          *int    `json:"stock" validate:"omitempty,gte=0"`
 }
 
 // VariantPatch: field nil = tidak diubah. Price/CompareAtPrice = 0 → dikosongkan.
@@ -194,7 +203,7 @@ func AdminListProducts(status string) ([]repository.Product, error) {
 		q = q.Where("status = ?", status)
 	}
 	var out []repository.Product
-	if err := q.Order("kind DESC, sort_order, id").Find(&out).Error; err != nil {
+	if err := q.Order(`kind DESC, sort_order, lower(name) COLLATE "C", id`).Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil
@@ -229,6 +238,14 @@ func AdminGetProduct(id uint) (*AdminProduct, error) {
 }
 
 func AdminCreateProduct(userID uint, in *ProductInput) (*AdminProduct, error) {
+	in.Name = strings.TrimSpace(in.Name)
+	perfume := in.Kind == repository.ProductKindPerfume
+	if perfume && utf8.RuneCountInString(in.Name) > 100 {
+		return nil, fmt.Errorf("%w: nama parfum paling panjang 100 karakter", ErrValidation)
+	}
+	if in.Scent != nil && in.Scent.Name == "" {
+		in.Scent.Name = in.Name
+	}
 	if err := validate.Struct(in); err != nil {
 		return nil, validationErr(err)
 	}
@@ -238,6 +255,9 @@ func AdminCreateProduct(userID uint, in *ProductInput) (*AdminProduct, error) {
 	code := in.Code
 	if code == "" {
 		code = slug.Make(in.Name)
+		if len(code) > 60 {
+			code = strings.TrimRight(code[:60], "-")
+		}
 	}
 	if code == "" {
 		return nil, fmt.Errorf("%w: nama harus mengandung huruf atau angka", ErrValidation)
@@ -246,12 +266,13 @@ func AdminCreateProduct(userID uint, in *ProductInput) (*AdminProduct, error) {
 	if status == "" {
 		status = repository.ProductStatusDraft
 	}
-	trackStock := in.Kind == repository.ProductKindGeneral // parfum diracik sendiri → selalu tersedia
+	trackStock := !perfume // parfum diracik sendiri → selalu tersedia
 	if in.TrackStock != nil {
 		trackStock = *in.TrackStock
 	}
-	p := repository.Product{CategoryID: in.CategoryID, Kind: in.Kind, Code: code, Name: in.Name, Slug: code, Description: in.Description,
-		WeightGram: in.WeightGram, TrackStock: trackStock, Status: status}
+	now := time.Now()
+	p := repository.Product{CategoryID: in.CategoryID, Kind: in.Kind, Name: in.Name, Description: in.Description,
+		WeightGram: in.WeightGram, TrackStock: trackStock, Status: status, TextsEditedAt: &now}
 	if err := checkAudience(in.Audience); err != nil {
 		return nil, err
 	}
@@ -259,25 +280,82 @@ func AdminCreateProduct(userID uint, in *ProductInput) (*AdminProduct, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 	}
-	if in.Kind == repository.ProductKindPerfume {
+	exclusive := false
+	if perfume {
 		if in.Grade == nil || in.NotePrimary == nil || in.NoteSecondary == nil {
 			return nil, fmt.Errorf("%w: produk parfum wajib punya grade, note_primary, note_secondary", ErrValidation)
 		}
-		p.Grade, p.InspiredBy, p.NotePrimary, p.NoteSecondary = in.Grade, in.InspiredBy, in.NotePrimary, in.NoteSecondary
+		if *in.NotePrimary == *in.NoteSecondary {
+			return nil, fmt.Errorf("%w: aroma utama dan aroma kedua harus berbeda", ErrValidation)
+		}
+		if in.Variant != nil {
+			return nil, fmt.Errorf("%w: variant hanya untuk produk umum; parfum memakai scent", ErrValidation)
+		}
+		if in.InspiredBy != nil {
+			inspiredBy := strings.TrimSpace(*in.InspiredBy)
+			in.InspiredBy = &inspiredBy
+		}
+		exclusive = *in.Grade == repository.GradeExclusive
+		p.Grade, p.InspiredBy, p.NotePrimary, p.NoteSecondary = in.Grade, emptyToNil(in.InspiredBy), in.NotePrimary, in.NoteSecondary
 		p.Audience, p.Occasions = emptyToNil(in.Audience), occasions
-	} else if emptyToNil(in.Audience) != nil || len(occasions) > 0 {
-		return nil, fmt.Errorf("%w: audience dan occasions hanya untuk produk parfum", ErrValidation)
+	} else {
+		if emptyToNil(in.Audience) != nil || len(occasions) > 0 {
+			return nil, fmt.Errorf("%w: audience dan occasions hanya untuk produk parfum", ErrValidation)
+		}
+		if in.Scent != nil {
+			return nil, fmt.Errorf("%w: scent hanya untuk produk parfum; produk umum memakai variant", ErrValidation)
+		}
 	}
 	err = config.DB.Transaction(func(tx *gorm.DB) error {
 		var n int64
-		if err := tx.Model(&repository.Product{}).Where("code = ? OR slug = ?", code, code).Count(&n).Error; err != nil {
+		if err := tx.Model(&repository.Category{}).Where("id = ?", in.CategoryID).Count(&n).Error; err != nil {
 			return err
 		}
-		if n > 0 {
+		if n == 0 {
+			return fmt.Errorf("%w: kategori %d tidak ada", ErrValidation, in.CategoryID)
+		}
+		taken := func(code string) (bool, error) {
+			var n int64
+			err := tx.Model(&repository.Product{}).Where("code = ? OR slug = ?", code, code).Count(&n).Error
+			return n > 0, err
+		}
+		used, err := taken(code)
+		if err != nil {
+			return err
+		}
+		if twin := code + "-exclusive"; used && exclusive && in.Code == "" && len(twin) <= 60 {
+			code = twin
+			if used, err = taken(code); err != nil {
+				return err
+			}
+		}
+		if used {
 			return fmt.Errorf("kode produk %q: %w", code, ErrConflict)
+		}
+		p.Code, p.Slug = code, code
+		if perfume {
+			if p.SortOrder, err = catalog.PerfumeSortOrder(tx, p.Name); err != nil {
+				return err
+			}
+		} else {
+			var last int
+			if err := tx.Model(&repository.Product{}).Where("kind = ?", repository.ProductKindGeneral).
+				Select("COALESCE(MAX(sort_order), 999)").Scan(&last).Error; err != nil {
+				return err
+			}
+			p.SortOrder = last + 1
 		}
 		if err := tx.Create(&p).Error; err != nil {
 			return err
+		}
+		if in.Scent != nil {
+			if in.Scent.Code == "" {
+				in.Scent.Code = code
+			}
+			return addScent(tx, &p, in.Scent)
+		}
+		if in.Variant != nil {
+			return addGeneralVariant(tx, userID, &p, in.Variant)
 		}
 		return nil
 	})
@@ -294,6 +372,17 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 	if err := checkNotes(in.NotePrimary, in.NoteSecondary); err != nil {
 		return nil, err
 	}
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, fmt.Errorf("%w: nama tidak boleh kosong", ErrValidation)
+		}
+		in.Name = &name
+	}
+	if in.InspiredBy != nil {
+		inspiredBy := strings.TrimSpace(*in.InspiredBy)
+		in.InspiredBy = &inspiredBy
+	}
 	upd := map[string]any{}
 	set := func(col string, v any, ok bool) {
 		if ok {
@@ -304,14 +393,15 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 	set("name", in.Name, in.Name != nil)
 	set("description", in.Description, in.Description != nil)
 	set("grade", in.Grade, in.Grade != nil)
-	set("inspired_by", in.InspiredBy, in.InspiredBy != nil)
+	set("inspired_by", emptyToNil(in.InspiredBy), in.InspiredBy != nil)
 	if err := checkAudience(in.Audience); err != nil {
 		return nil, err
 	}
 	set("audience", emptyToNil(in.Audience), in.Audience != nil)
+	var occasions repository.Occasions
 	if in.Occasions != nil {
-		occasions, err := repository.NormalizeOccasions(*in.Occasions)
-		if err != nil {
+		var err error
+		if occasions, err = repository.NormalizeOccasions(*in.Occasions); err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrValidation, err)
 		}
 		upd["occasions"] = occasions
@@ -321,6 +411,9 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 	set("weight_gram", in.WeightGram, in.WeightGram != nil)
 	set("track_stock", in.TrackStock, in.TrackStock != nil)
 	set("status", in.Status, in.Status != nil)
+	if in.Status != nil && *in.Status != repository.ProductStatusArchived {
+		upd["removed_at"] = nil
+	}
 	set("sort_order", in.SortOrder, in.SortOrder != nil)
 	if len(upd) == 0 {
 		return AdminGetProduct(id)
@@ -330,11 +423,24 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 		if err := tx.First(&p, id).Error; err != nil {
 			return notFound("product", id, err)
 		}
-		if p.Kind != repository.ProductKindPerfume && (emptyToNil(in.Audience) != nil || (in.Occasions != nil && len(upd["occasions"].(repository.Occasions)) > 0)) {
+		if p.Kind != repository.ProductKindPerfume && (emptyToNil(in.Audience) != nil || len(occasions) > 0) {
 			return fmt.Errorf("%w: audience dan occasions hanya untuk produk parfum", ErrValidation)
+		}
+		oldName := p.Name
+		renamed := in.Name != nil && *in.Name != oldName
+		if renamed && p.Kind == repository.ProductKindPerfume && utf8.RuneCountInString(*in.Name) > 100 {
+			return fmt.Errorf("%w: nama parfum paling panjang 100 karakter", ErrValidation)
+		}
+		if textsChanged(&p, in, occasions) {
+			upd["texts_edited_at"] = time.Now()
 		}
 		if err := tx.Model(&p).Updates(upd).Error; err != nil {
 			return fmt.Errorf("%w: %v", ErrValidation, err) // mis. CHECK constraint (label aroma sama)
+		}
+		if renamed && p.Kind == repository.ProductKindPerfume {
+			if err := tx.Model(&repository.Scent{}).Where("product_id = ? AND name = ?", id, oldName).Update("name", *in.Name).Error; err != nil {
+				return fmt.Errorf("%w: %v", ErrValidation, err)
+			}
 		}
 		return nil
 	})
@@ -342,6 +448,31 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 		return nil, err
 	}
 	return AdminGetProduct(id)
+}
+
+func AdminRemoveProduct(id uint) error {
+	var p repository.Product
+	if err := config.DB.First(&p, id).Error; err != nil {
+		return notFound("product", id, err)
+	}
+	if p.RemovedAt != nil {
+		return nil
+	}
+	return config.DB.Model(&p).Updates(map[string]any{"status": repository.ProductStatusArchived, "removed_at": time.Now()}).Error
+}
+
+func textsChanged(p *repository.Product, in *ProductPatch, occasions repository.Occasions) bool {
+	text := func(s *string) string {
+		if s == nil {
+			return ""
+		}
+		return *s
+	}
+	differs := func(next, current *string) bool { return next != nil && *next != text(current) }
+	return differs(in.Name, &p.Name) || differs(in.Description, &p.Description) ||
+		differs(in.InspiredBy, p.InspiredBy) || differs(in.Audience, p.Audience) ||
+		differs(in.NotePrimary, p.NotePrimary) || differs(in.NoteSecondary, p.NoteSecondary) ||
+		(in.Occasions != nil && !slices.Equal(occasions, p.Occasions))
 }
 
 // ---------------------------------------------------------------- wangian
@@ -360,33 +491,35 @@ func AdminAddScent(userID, productID uint, in *ScentInput) (*AdminProduct, error
 		if p.Kind != repository.ProductKindPerfume {
 			return fmt.Errorf("%w: wangian hanya untuk produk parfum", ErrValidation)
 		}
-		code := in.Code
-		if code == "" {
-			code = p.Code + "-" + slug.Make(in.Name)
-		}
-		var n int64
-		if err := tx.Model(&repository.Scent{}).Where("code = ? OR (product_id = ? AND lower(name) = lower(?))", code, p.ID, in.Name).Count(&n).Error; err != nil {
-			return err
-		}
-		if n > 0 {
-			return fmt.Errorf("wangian %q: %w", in.Name, ErrConflict)
-		}
-		var maxOrder int
-		tx.Model(&repository.Scent{}).Where("product_id = ?", p.ID).Select("COALESCE(MAX(sort_order), -1)").Scan(&maxOrder)
-		s := repository.Scent{ProductID: p.ID, Code: code, Name: in.Name, SortOrder: maxOrder + 1, IsActive: true,
-			PricePerMLMurni: in.PricePerMLMurni, PricePerMLCampur: in.PricePerMLCampur}
-		if err := tx.Create(&s).Error; err != nil {
-			return err
-		}
-		if _, err := ensureAllVariants(tx, p.ID); err != nil {
-			return err
-		}
-		return nil
+		return addScent(tx, &p, in)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return AdminGetProduct(productID)
+}
+
+func addScent(tx *gorm.DB, p *repository.Product, in *ScentInput) error {
+	code := in.Code
+	if code == "" {
+		code = p.Code + "-" + slug.Make(in.Name)
+	}
+	var n int64
+	if err := tx.Model(&repository.Scent{}).Where("code = ? OR (product_id = ? AND lower(name) = lower(?))", code, p.ID, in.Name).Count(&n).Error; err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("wangian %q: %w", in.Name, ErrConflict)
+	}
+	var maxOrder int
+	tx.Model(&repository.Scent{}).Where("product_id = ?", p.ID).Select("COALESCE(MAX(sort_order), -1)").Scan(&maxOrder)
+	s := repository.Scent{ProductID: p.ID, Code: code, Name: in.Name, SortOrder: maxOrder + 1, IsActive: true,
+		PricePerMLMurni: in.PricePerMLMurni, PricePerMLCampur: in.PricePerMLCampur}
+	if err := tx.Create(&s).Error; err != nil {
+		return err
+	}
+	_, err := ensureAllVariants(tx, p.ID)
+	return err
 }
 
 func AdminUpdateScent(userID, id uint, in *ScentPatch) (*repository.Scent, error) {
@@ -676,9 +809,17 @@ func AdminAddGeneralVariant(userID, productID uint, in *GeneralVariantInput) (*A
 	if err := validate.Struct(in); err != nil {
 		return nil, validationErr(err)
 	}
-	if in.IsActive && in.Price == nil {
-		return nil, fmt.Errorf("%w: varian aktif wajib punya harga", ErrValidation)
+	label, existing := "", ""
+	if in.Label != nil {
+		label = strings.TrimSpace(*in.Label)
 	}
+	if in.ExistingLabel != nil {
+		existing = strings.TrimSpace(*in.ExistingLabel)
+	}
+	if label == "" {
+		return nil, fmt.Errorf("%w: nama pilihan wajib diisi", ErrValidation)
+	}
+	in.Label = &label
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		var p repository.Product
 		if err := tx.First(&p, productID).Error; err != nil {
@@ -687,21 +828,76 @@ func AdminAddGeneralVariant(userID, productID uint, in *GeneralVariantInput) (*A
 		if p.Kind != repository.ProductKindGeneral {
 			return fmt.Errorf("%w: produk parfum memakai wangian × ukuran × tipe", ErrValidation)
 		}
-		labelSlug := ""
-		if in.Label != nil {
-			labelSlug = slug.Make(*in.Label)
+		var variants []repository.Variant
+		if err := tx.Where("product_id = ?", p.ID).Find(&variants).Error; err != nil {
+			return err
 		}
-		v := repository.Variant{ProductID: p.ID, Label: in.Label, Code: repository.VariantCode(p.Code, "", 0, "", labelSlug),
-			Price: in.Price, CompareAtPrice: in.CompareAtPrice, IsActive: in.IsActive}
-		if err := tx.Create(&v).Error; err != nil {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
+		var unnamed []repository.Variant
+		taken := map[string]bool{}
+		for _, v := range variants {
+			if v.Label == nil || strings.TrimSpace(*v.Label) == "" {
+				unnamed = append(unnamed, v)
+				continue
+			}
+			taken[strings.ToLower(strings.TrimSpace(*v.Label))] = true
 		}
-		return nil
+		if taken[strings.ToLower(label)] {
+			return fmt.Errorf("pilihan %q: %w", label, ErrConflict)
+		}
+		switch {
+		case len(unnamed) > 1:
+			return fmt.Errorf("%w: barang ini punya lebih dari satu pilihan tanpa nama", ErrValidation)
+		case len(unnamed) == 1:
+			if existing == "" {
+				return fmt.Errorf("%w: beri nama pilihan yang sudah ada (existing_label) supaya pembeli bisa memilih", ErrValidation)
+			}
+			if strings.EqualFold(existing, label) {
+				return fmt.Errorf("%w: nama pilihan yang sudah ada harus berbeda dari nama pilihan baru", ErrValidation)
+			}
+			if taken[strings.ToLower(existing)] {
+				return fmt.Errorf("pilihan %q: %w", existing, ErrConflict)
+			}
+			if err := tx.Model(&unnamed[0]).Update("label", existing).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&p).Update("texts_edited_at", time.Now()).Error; err != nil {
+				return err
+			}
+		case existing != "":
+			return fmt.Errorf("%w: existing_label hanya untuk barang yang pilihannya satu dan belum bernama", ErrValidation)
+		}
+		return addGeneralVariant(tx, userID, &p, in)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return AdminGetProduct(productID)
+}
+
+func addGeneralVariant(tx *gorm.DB, userID uint, p *repository.Product, in *GeneralVariantInput) error {
+	if in.IsActive && in.Price == nil {
+		return fmt.Errorf("%w: varian aktif wajib punya harga", ErrValidation)
+	}
+	labelSlug := ""
+	if in.Label != nil {
+		labelSlug = slug.Make(*in.Label)
+	}
+	var last int
+	if err := tx.Model(&repository.Variant{}).Where("product_id = ?", p.ID).
+		Select("COALESCE(MAX(sort_order), -1)").Scan(&last).Error; err != nil {
+		return err
+	}
+	v := repository.Variant{ProductID: p.ID, Label: in.Label, Code: repository.VariantCode(p.Code, "", 0, "", labelSlug),
+		Price: in.Price, CompareAtPrice: in.CompareAtPrice, IsActive: in.IsActive, SortOrder: last + 1}
+	if err := tx.Create(&v).Error; err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	if in.Stock != nil {
+		if _, err := catalog.SetStock(tx, v.ID, *in.Stock, repository.MovementInitial, &userID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AdminUpdateVariants mengubah harga/status banyak varian sekaligus (grid harga).

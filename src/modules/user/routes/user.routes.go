@@ -9,7 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// Manajemen user hanya untuk admin. Cek role dipasang di level grup,
+// Manajemen user hanya untuk owner dan admin. Cek role dipasang di level grup,
 // jadi selalu jalan SEBELUM handler.
 func RegisterUserRoutes(router *gin.RouterGroup) {
 	userGroup := router.Group("/users",
@@ -21,6 +21,7 @@ func RegisterUserRoutes(router *gin.RouterGroup) {
 		userGroup.GET("", controller.GetAllUsers)
 		userGroup.GET("/:id", controller.GetUserById)
 		userGroup.PUT("/:id", controller.UpdateUser)
+		userGroup.PUT("/:id/password", controller.SetPassword)
 		userGroup.DELETE("/:id", controller.DeleteUser)
 	}
 }

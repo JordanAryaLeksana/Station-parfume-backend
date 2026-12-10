@@ -139,7 +139,7 @@ func resetData(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake.reset()
-	if _, err := seeders.SeedCatalog(config.DB, seedData(t), false); err != nil {
+	if _, err := seeders.SeedCatalog(config.DB, seedData(t), seeders.SeedOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("ADMIN_NAME", "Owner")

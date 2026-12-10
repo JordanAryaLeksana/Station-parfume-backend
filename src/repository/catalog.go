@@ -125,6 +125,9 @@ type Product struct {
 	TrackStock    bool           `gorm:"not null" json:"track_stock"` // false = selalu tersedia (parfum diracik sendiri)
 	Status        string         `gorm:"size:20;not null;default:'draft'" json:"status"`
 	SortOrder     int            `gorm:"not null" json:"sort_order"`
+	SeedManaged   bool           `gorm:"not null" json:"seed_managed"`
+	TextsEditedAt *time.Time     `json:"texts_edited_at,omitempty"`
+	RemovedAt     *time.Time     `json:"removed_at,omitempty"`
 	CreatedAt     time.Time      `json:"created_at"`
 	UpdatedAt     time.Time      `json:"updated_at"`
 	DeletedAt     gorm.DeletedAt `json:"-"`

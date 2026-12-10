@@ -7,6 +7,47 @@
 | [`../../src/catalog/`](../../src/catalog/) | Aturan bersama: varian tampil dan bisa dibeli atau tidak, harga, stok tersedia, `SetStock`, "buat kombinasi" |
 | [`../../src/config/seeders/`](../../src/config/seeders/) + [`../../seed/`](../../seed/) | Seeder dari CSV (`go run ./seed`), lihat [`seed/README.md`](../../seed/README.md) |
 
+**Update lupa kata sandi (2026-12-10):** tanpa migrasi.
+
+- `GET /auth/forgot-password` menjawab `enabled`: email terpasang (`SMTP_*`) dan `FRONTEND_URL` terisi. Email mati: `POST /auth/forgot-password` menjawab 503, sedangkan tautan yang sudah terkirim tetap bisa dipakai sampai habis waktunya.
+- `POST /auth/forgot-password` (5 per 15 menit per IP) menjawab 200 untuk setiap email yang valid, lalu mencari akun dan mengirim email di latar, jadi jawaban dan waktunya tidak membocorkan akun mana yang terdaftar.
+- Hanya pembeli yang punya kata sandi (`role = user`, `provider = local`) yang dikirimi tautan `FRONTEND_URL/atur-password#token=<token>`. Token 32 byte acak; yang disimpan hanya SHA-256-nya, di Redis: `password-reset:<hash>` berisi id user (30 menit), `password-reset-user:<id>` berisi hash terbaru (tautan baru mematikan yang lama), dan `password-reset-wait:<id>` menahan email berikutnya selama 2 menit.
+- `POST /auth/reset-password` (10 per menit per IP) memeriksa kata sandi dulu (400), lalu memakai token sekali (`GETDEL`; habis, kedaluwarsa, atau tergantikan: 410), mengganti `password_hash`, dan mengakhiri semua sesi akun itu (`revoked-before:<id>`, sama seperti kata sandi baru dari staf). Tidak ada login otomatis: pembeli masuk lagi dengan kata sandi barunya.
+
+**Update hapus produk dari admin (2026-12-10):** kolom `products.removed_at` (migrasi `00009`).
+
+- `DELETE /admin/products/:id` (owner, admin) mengarsipkan produk (`status = archived`) dan mengisi `removed_at`, dalam satu `UPDATE`. Berlaku untuk semua produk, termasuk yang dari CSV. Produk yang sudah dihapus menjawab 200 tanpa perubahan.
+- Baris produk, wangian, varian, foto, dan stoknya tidak disentuh, jadi pesanan, pembayaran, riwayat stok, dan isi tas yang menyebutnya tetap utuh. Varian produk yang diarsipkan tidak bisa dibeli (`catalog.Listed`), dan tas menampilkannya sebagai tidak tersedia.
+- Kode dan slug tetap terpakai: produk baru dengan nama yang sama dijawab 409, dan baris CSV dengan kode itu tidak membuat produk baru.
+- Seeder melewati produk yang bertanda `removed_at`, beserta wangian, ukuran, dan varian CSV-nya, dan menyebut kodenya di laporan (`CatalogReport.Removed`).
+- Menghidupkan lagi: `PATCH /admin/products/:id` dengan `status` `active` atau `draft` mengosongkan `removed_at`. Halaman admin tidak punya tombolnya.
+
+**Update pilihan barang dari admin (2026-12-10):** tanpa migrasi.
+
+- `POST /admin/products/:id/variants` menambah satu pilihan ke produk umum, dengan harga dan stok awal (`stock_movements` `initial`), di urutan paling akhir (`sort_order` terbesar + 1).
+- `label` wajib dan unik per produk tanpa membedakan besar kecil huruf (409). Nama yang kodenya (`<product_code>-<slug label>`) sudah dipakai juga 409, karena `variants.code` unik.
+- Kalau produk itu baru punya satu pilihan tanpa nama, `existing_label` wajib dan menamai pilihan itu (kodenya tetap) dalam transaksi yang sama, lalu produk bertanda `texts_edited_at`. Untuk produk lain `existing_label` ditolak (400).
+- Seeder mencocokkan baris `produk_umum.csv` berlabel kosong dengan pilihan tanpa nama atau dengan kode produknya, tidak menimpa nama pilihan produk yang bertanda `texts_edited_at`, dan menomori urutan pilihan dari CSV per produk, jadi pilihan tambahan dari admin tetap paling akhir.
+
+**Update produk baru dari admin (2026-12-09):** kolom `products.seed_managed` (migrasi `00008`).
+
+- `POST /admin/products` bisa membuat produk yang langsung dijual dalam satu permintaan: parfum dengan `scent` (wangian pertama bernama dan berkode sama dengan produknya, lalu semua kombinasi ukuran × murni/campur), produk umum dengan `variant` (pilihan pertama, harga, dan stok awal yang tercatat di `stock_movements` sebagai `initial`). Semuanya satu transaksi.
+- `code` dan `slug` dibuat dari nama, paling panjang 60 karakter. Kode yang sudah dipakai: 409. Parfum Exclusive yang namanya sama dengan parfum yang sudah ada mendapat akhiran `-exclusive`, seperti di CSV.
+- Produk yang dibuat lewat API bertanda `seed_managed = false` dan `texts_edited_at` terisi. Seeder tidak mengarsipkannya, tidak menonaktifkan wangiannya, dan tidak menimpa teksnya. Tampil atau tidaknya diatur dengan `PATCH /admin/products/:id` (`status` `active` atau `draft`).
+- Produk dari CSV bertanda `seed_managed = true`: `status`-nya ditulis ulang seeder di setiap seed, jadi mengubahnya lewat API hanya bertahan sampai seed berikutnya.
+- Begitu kode produk buatan admin ditulis di CSV, seeder mengambil alih produk itu (`seed_managed = true`) dan menyebutnya di laporan. Teks dan harganya tetap yang dari admin.
+- Urutan: `sort_order` parfum baru = banyaknya parfum CSV (tidak termasuk yang diarsipkan) yang namanya sama atau lebih awal menurut abjad, dikurangi 1 (`catalog.PerfumeSortOrder`). Itu sama dengan `sort_order` parfum CSV tepat sebelumnya, jadi parfum baru tampil setelah parfum itu. Seeder menghitungnya lagi di setiap seed. Daftar produk diurutkan `sort_order`, lalu nama, lalu `id`. Produk umum baru di urutan terakhir.
+
+**Update akun (2026-12-09):** tanpa migrasi.
+
+- `GET /users` menerima `role`, `q`, `limit`, dan `offset`. Admin hanya melihat pembeli; owner melihat semua akun. Setiap akun membawa `created_at`, `order_count`, dan `open_order_count`.
+- `PUT /users/:id/password` memasang kata sandi baru untuk satu akun (bukan akun Google, bukan akun owner).
+- `DELETE /users/:id` menutup akun. Baris **pembeli** dikosongkan dalam satu `UPDATE` bersama `deleted_at`: nama menjadi "Akun dihapus", email string kosong, nomor HP, foto, dan `provider_sub` NULL, `password_hash` diganti `-`. Tasnya dihapus, pesanan dan pembayarannya tetap. Ini tidak bisa dikembalikan. Akun **staf** hanya di-soft-delete, supaya namanya tetap ada untuk riwayat.
+- Kata sandi baru dan penghapusan mengakhiri semua sesi akun itu. Kunci Redis `revoked-before:<id user>` berisi detik Unix; `AuthMiddleware` dan `RefreshTokenMiddleware` menolak (401) token yang `iat`-nya lebih kecil. Kuncinya hidup selama umur refresh token. Akibatnya, masuk lagi pada detik yang sama dengan penggantian kata sandi masih ditolak; satu detik kemudian sudah bisa.
+- Kalau tabel `users` dikosongkan dengan `RESTART IDENTITY` (database uji), kosongkan juga Redis, supaya kunci lama tidak menolak akun baru yang ber-id sama.
+
+**Update teks dari admin (2026-12-09):** kolom `products.texts_edited_at` (migrasi `00007`). `PATCH /admin/products/:id` mengisinya begitu nama, deskripsi, Inspired by, label aroma, untuk, atau cocok untuk benar-benar berubah. Seeder melewati teks produk yang bertanda ini (dan nama wangiannya) dan menyebutnya di laporan; `go run ./seed -timpa-teks` memaksa isi CSV dan menghapus tandanya. Mengganti nama parfum tidak mengubah `slug`; wangian yang namanya sama dengan nama lama produk ikut berganti nama. Harga produk umum sekarang mengikuti aturan harga parfum: CSV hanya mengisi yang masih kosong.
+
 **Update bibit habis (2026-12-08):** kolom `scents.out_of_stock` (migrasi `00006`). Staf menandai bibit satu wangian habis lewat `PATCH /admin/scents/:id`. Parfumnya **tetap tampil** di katalog dan di halamannya dengan `in_stock: false`, tetapi tidak bisa masuk keranjang dan tidak bisa di-checkout (`catalog.Listed` = tampil, `catalog.Purchasable` = bisa dibeli). `scents.is_active = false` tetap berarti disembunyikan, dan seeder tetap memakainya untuk wangian yang tidak ada lagi di CSV. Karena itu tanda bibit habis punya kolom sendiri yang tidak disentuh seeder. Diuji di tes integrasi: tampil sebagai stok habis, keranjang dan checkout menolak, seed ulang tidak menghapus tandanya.
 
 **Update pesanan (2026-11-30) — tahap 4, cara kirim dan aksi staf:** pembeli memilih cara kirim saat checkout: **Wahana** (gratis, khusus Jabodetabek, Jawa Tengah, Jawa Timur), **J&T / JNE** (ongkir COD, dibayar tunai ke kurir saat paket tiba, wajib disetujui), **diantar toko** (gratis, khusus Kab. Karawang), atau **ambil di toko**. Website hanya menagih harga barang lewat DOKU, jadi `shipping_fee` tetap 0. Migrasi `00005` menambah cara kirim, kurir, cara bayar ongkir, resi, waktu dikemas/kembali/dana kembali, jumlah dana kembali, status `RETURNED`, dan tabel `order_events` (riwayat pesanan untuk staf). `PUT /orders/:id/status` diganti aksi staf di `/admin/orders/:id/*` (§5), ditambah `POST /orders/:id/pay/check` (§5b). Diuji di tes integrasi: alur kirim dan ambil di toko lengkap, kirim ulang paket COD yang ditolak, dana kembali sebagian dengan stok kembali yang tepat, cek peran, klik ganda bersamaan, dan cek bayar tanpa webhook.
@@ -95,6 +136,9 @@ erDiagram
         varchar note_primary "13 label (CHECK)"
         varchar note_secondary
         varchar status "draft|active|archived"
+        bool seed_managed "false = dibuat dari admin"
+        timestamptz texts_edited_at "teks diubah dari admin"
+        timestamptz removed_at "dihapus dari admin"
     }
     scents {
         bigint id PK
@@ -171,8 +215,8 @@ erDiagram
 5. **Stok hanya untuk produk `track_stock = true`** (produk umum), langsung di `variants.stock` (1 toko). Parfum diracik sendiri → selalu tersedia (`available: null` di API), kecuali bibit wangiannya ditandai habis (`scents.out_of_stock`): variannya tetap tampil dengan `in_stock: false` dan tidak bisa dibeli. Untuk produk yang dihitung: **reserve → potong.** Checkout menambah `reserved` (stok tersedia = `stock − reserved`). Saat order `PAID`, `stock` dan `reserved` dikurangi dan dicatat `sale` di `stock_movements`. `CANCELLED`/`EXPIRED` sebelum bayar hanya melepas `reserved`. Order tidak dibayar dalam 24 jam otomatis `EXPIRED` (`ExpireOverdueOrders`, dijalankan tiap 5 menit dari `main.go`). Baris varian dikunci urut `variant_id` → checkout bersamaan tidak deadlock.
 6. **Paket diantar sendiri oleh toko, pembeli memilih caranya.** `delivery_method` = `courier` atau `pickup`. Untuk `courier`: `courier` = `wahana`/`jnt`/`jne`/`kurir_toko` dan `shipping_payment` = `cod`/`free`/`paid` (`paid` = ongkir kirim ulang sudah dibayar lewat WhatsApp). Daftar kurir dan wilayahnya ada di `order/services/shipping.go` (bukan CHECK), jadi menambah kurir cukup ubah kode; frontend mengambilnya dari `GET /shipping/options` dan server mengecek ulang saat checkout. J&T/JNE wajib `cod_terms_accepted` (tersimpan di `cod_agreed_at`). Ongkir tidak lewat DOKU, jadi `shipping_fee = 0`. Resi (`tracking_number`) dicatat staf saat kirim; tidak unik karena satu paket bisa berisi dua pesanan. Ambil di toko tidak menyimpan alamat, kurir, resi, atau cara bayar ongkir (CHECK `orders_pickup_chk`). Nomor HP penerima disimpan dalam format `08…`.
 7. **Snapshot di `order_items`.** Nama produk, wangian, ukuran, tipe, kode, harga, tarif per ml, dan harga botol disalin saat checkout, jadi perubahan tarif tidak mengubah order lama. FK ke varian/produk hanya referensi (`ON DELETE SET NULL`).
-8. **Peran tetap.** `owner` (semua + kelola akun staf), `admin` (produk, harga, stok, pesanan termasuk batal & dana kembali), `warehouse` (stok, kemas, kirim, resi, paket kembali, selesai, ganti ke ambil di toko), `cs` (lihat pesanan). Login staf lewat `/auth/login/admin` (atau `/auth/login` biasa).
-9. **Soft delete + partial unique index** di tabel utama; tabel log (`stock_movements`, `payment_events`) append-only.
+8. **Peran tetap.** `owner` (semua + kelola akun staf), `admin` (produk, harga, stok, pesanan termasuk batal & dana kembali, akun pembeli), `warehouse` (stok, kemas, kirim, resi, paket kembali, selesai, ganti ke ambil di toko), `cs` (lihat pesanan). Login staf lewat `/auth/login/admin` (atau `/auth/login` biasa).
+9. **Soft delete + partial unique index** di tabel utama (akun pembeli yang dihapus juga dikosongkan datanya, lihat update akun di atas); tabel log (`stock_movements`, `payment_events`) append-only.
 10. **Riwayat pesanan (`order_events`).** Setiap perubahan status dan aksi staf (ubah resi, ganti ke ambil di toko, pembayaran ganda) dicatat dengan pelaku (`actor_user_id`, NULL = sistem/DOKU), catatan, dan data (mis. resi lama saat kirim ulang). Hanya tampil untuk staf.
 11. **Notifikasi (`src/notify`).** `Notifier` (dibayar, dikirim, siap diambil, paket kembali) dipanggil setelah transaksi commit, sekali per perubahan. Sekarang hanya mencatat ke log; nanti `WhatsAppCloudNotifier` lewat WhatsApp Cloud API (Coexistence dengan nomor WA Business toko) tanpa mengubah logika pesanan.
 12. **Skala.** ±60 produk × 2 wangian × 3 ukuran × 2 tipe ≈ 750 varian, puluhan ribu order/tahun — kecil untuk PostgreSQL. Index sudah ada untuk listing publik, filter grade/label, riwayat stok, order per user/status, dan order yang akan kedaluwarsa.

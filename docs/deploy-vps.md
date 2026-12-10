@@ -177,6 +177,7 @@ Yang wajib diganti di `nano`:
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Dari Google Cloud Console (boleh kosong dulu) |
 | `DOKU_CLIENT_ID` / `DOKU_SECRET_KEY` / `DOKU_IS_PRODUCTION` | Dari dashboard DOKU → Settings → Account → API Keys (boleh kosong dulu). Key dari sandbox.doku.com + `false`; key dari dashboard production + `true`. Jangan dicampur |
 | `CHECKOUT_SUCCESS_URL` | Halaman hasil bayar frontend (HTTPS), mis. `https://tokoanda.com/pembayaran` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` | Akun SMTP untuk email "Lupa kata sandi" (boleh kosong dulu: halaman itu mengarahkan pembeli ke WhatsApp). Port `587` (STARTTLS) atau `465`. `SMTP_FROM` cukup alamatnya, mis. `noreply@tokoanda.com` |
 
 Aturan file: tanpa `$`, spasi, atau tanda kutip di nilai, dan komentar di baris sendiri.
 
@@ -202,8 +203,10 @@ Swagger `/docs` sengaja mati di production (404).
 ## 6. Isi data awal
 
 **Katalog** dari CSV yang ada di dalam image. Jalankan sekali di awal. Menjalankan ulang
-aman, tapi kolom CSV yang **terisi** menimpa perubahan yang dibuat admin lewat website;
-kolom kosong tidak mengubah apa-apa (lihat `seed/README.md`).
+aman: kolom kosong tidak mengubah apa-apa, harga yang sudah ada (tarif per ml, harga botol,
+harga khusus, harga produk umum) tidak ditimpa, dan teks produk yang sudah diubah dari halaman
+admin dilewati. Kolom lain yang **terisi** (kategori, `aktif`, stok produk umum, dan teks produk
+yang belum pernah diubah admin) tetap diterapkan (lihat `seed/README.md`).
 
 ```bash
 deploy/compose.sh run --rm --no-deps --entrypoint /app/bin/seed api -dry-run   # cek dulu, tidak menyimpan
@@ -230,6 +233,7 @@ Output `owner: dibuat`. Login staf di `POST https://api.tokoanda.com/api/v1/auth
 | Google Cloud Console → Credentials → OAuth client | *Authorized redirect URIs* = nilai `GOOGLE_REDIRECT_URL`, persis |
 | Dashboard DOKU → Settings → Payment Settings | *Notification URL* = `https://api.tokoanda.com/api/v1/webhooks/doku` untuk setiap channel yang aktif (VA, QRIS, e-wallet, kartu), atau satu Webhook untuk semua channel. Path harus persis, karena ikut dihitung di signature. Sandbox dan production punya pengaturan masing-masing |
 | Dashboard DOKU → Settings → Checkout | *Expired Notification* ON dengan URL yang sama; *Order Cancellation* ON (supaya VA/QRIS bisa dibatalkan saat order batal/kedaluwarsa); metode bayar yang tampil di halaman Checkout |
+| Penyedia SMTP | Verifikasi domain pengirim (catatan SPF dan DKIM di DNS) sesuai petunjuk penyedia, supaya email kata sandi tidak masuk spam. Uji dengan meminta tautan di halaman lupa kata sandi untuk akun pembeli sendiri |
 
 Setiap selesai mengubah `deploy/.env.prod`:
 
@@ -382,6 +386,7 @@ ditangani manual.
 | Login Google: `redirect_uri_mismatch` | `GOOGLE_REDIRECT_URL` tidak sama persis dengan di Google Cloud Console |
 | Bayar / webhook menjawab 503 | Env DOKU kosong atau salah. Cari `PERINGATAN pembayaran` di log api |
 | Webhook DOKU menjawab 401 | Client ID/Secret Key beda dengan dashboard yang mengirim (sandbox vs production), atau Notification URL di dashboard tidak sama persis dengan path `/api/v1/webhooks/doku` |
+| Email "Lupa kata sandi" tidak sampai | Cari `PERINGATAN email` (pengaturan) dan `lupa kata sandi:` (gagal kirim) di log api. Halaman tetap menjawab "terkirim", supaya tidak membocorkan email mana yang terdaftar |
 | `api` unhealthy | `curl https://api.tokoanda.com/readyz` menunjukkan database/redis mana yang mati |
 | Banyak pembeli kena 429 bersamaan | Semua terlihat ber-IP sama. Cek `TRUSTED_PROXIES=172.30.10.0/24` dan tidak ada record AAAA |
 
