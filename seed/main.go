@@ -136,7 +136,7 @@ func main() {
 			if n > len(shown) {
 				more = fmt.Sprintf(", dan %d lainnya", n-len(shown))
 			}
-			fmt.Printf("CATATAN: teks %d produk di CSV berbeda dari database dan tidak ditimpa, karena sudah diubah dari halaman admin: %s%s. Pakai -timpa-teks untuk memaksa isi CSV.\n", n, strings.Join(shown, ", "), more)
+			fmt.Printf("CATATAN: teks atau nama pilihan %d produk di CSV berbeda dari database dan tidak ditimpa, karena sudah diubah dari halaman admin: %s%s. Pakai -timpa-teks untuk memaksa isi CSV.\n", n, strings.Join(shown, ", "), more)
 		}
 		if rep.TextsOverwritten > 0 {
 			fmt.Printf("CATATAN: teks %d produk yang pernah diubah dari halaman admin sekarang mengikuti CSV lagi (-timpa-teks).\n", rep.TextsOverwritten)

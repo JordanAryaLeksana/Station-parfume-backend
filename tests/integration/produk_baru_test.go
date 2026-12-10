@@ -155,7 +155,7 @@ func TestAdminCreatesProducts(t *testing.T) {
 	check(t, "barang baru tampil di website dan bisa dibeli", r.Status == 200 && r.Data()["in_stock"] == true && num(r.Data()["price_min"]) == 8000, r.Status, string(r.Raw))
 	codes = adminCodes("general")
 	check(t, "barang baru di urutan terakhir", codes[len(codes)-1] == "botol-roll-on-10-ml", j(codes))
-	r = call(t, "POST", fmt.Sprintf("/api/v1/admin/products/%v/variants", d["id"]), owner, map[string]any{"label": "Isi 3", "price": 21000, "is_active": true, "stock": 4})
+	r = call(t, "POST", fmt.Sprintf("/api/v1/admin/products/%v/variants", d["id"]), owner, map[string]any{"label": "Isi 3", "existing_label": "Isi 1", "price": 21000, "is_active": true, "stock": 4})
 	second := findVariant(asList(r.Data()["variants"]), func(m map[string]any) bool { return m["label"] == "Isi 3" })
 	check(t, "pilihan kedua dengan stok awal", r.Status == 201 && second != nil && num(second["stock"]) == 4, r.Status, string(r.Raw))
 

@@ -93,6 +93,7 @@ type ProductSizesInput struct {
 
 type GeneralVariantInput struct {
 	Label          *string `json:"label" validate:"omitempty,max=100"`
+	ExistingLabel  *string `json:"existing_label" validate:"omitempty,max=100"`
 	Price          *int64  `json:"price" validate:"omitempty,gt=0"`
 	CompareAtPrice *int64  `json:"compare_at_price" validate:"omitempty,gt=0"`
 	IsActive       bool    `json:"is_active"`
@@ -794,6 +795,17 @@ func AdminAddGeneralVariant(userID, productID uint, in *GeneralVariantInput) (*A
 	if err := validate.Struct(in); err != nil {
 		return nil, validationErr(err)
 	}
+	label, existing := "", ""
+	if in.Label != nil {
+		label = strings.TrimSpace(*in.Label)
+	}
+	if in.ExistingLabel != nil {
+		existing = strings.TrimSpace(*in.ExistingLabel)
+	}
+	if label == "" {
+		return nil, fmt.Errorf("%w: nama pilihan wajib diisi", ErrValidation)
+	}
+	in.Label = &label
 	err := config.DB.Transaction(func(tx *gorm.DB) error {
 		var p repository.Product
 		if err := tx.First(&p, productID).Error; err != nil {
@@ -801,6 +813,44 @@ func AdminAddGeneralVariant(userID, productID uint, in *GeneralVariantInput) (*A
 		}
 		if p.Kind != repository.ProductKindGeneral {
 			return fmt.Errorf("%w: produk parfum memakai wangian × ukuran × tipe", ErrValidation)
+		}
+		var variants []repository.Variant
+		if err := tx.Where("product_id = ?", p.ID).Find(&variants).Error; err != nil {
+			return err
+		}
+		var unnamed []repository.Variant
+		taken := map[string]bool{}
+		for _, v := range variants {
+			if v.Label == nil || strings.TrimSpace(*v.Label) == "" {
+				unnamed = append(unnamed, v)
+				continue
+			}
+			taken[strings.ToLower(strings.TrimSpace(*v.Label))] = true
+		}
+		if taken[strings.ToLower(label)] {
+			return fmt.Errorf("pilihan %q: %w", label, ErrConflict)
+		}
+		switch {
+		case len(unnamed) > 1:
+			return fmt.Errorf("%w: barang ini punya lebih dari satu pilihan tanpa nama", ErrValidation)
+		case len(unnamed) == 1:
+			if existing == "" {
+				return fmt.Errorf("%w: beri nama pilihan yang sudah ada (existing_label) supaya pembeli bisa memilih", ErrValidation)
+			}
+			if strings.EqualFold(existing, label) {
+				return fmt.Errorf("%w: nama pilihan yang sudah ada harus berbeda dari nama pilihan baru", ErrValidation)
+			}
+			if taken[strings.ToLower(existing)] {
+				return fmt.Errorf("pilihan %q: %w", existing, ErrConflict)
+			}
+			if err := tx.Model(&unnamed[0]).Update("label", existing).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&p).Update("texts_edited_at", time.Now()).Error; err != nil {
+				return err
+			}
+		case existing != "":
+			return fmt.Errorf("%w: existing_label hanya untuk barang yang pilihannya satu dan belum bernama", ErrValidation)
 		}
 		return addGeneralVariant(tx, userID, &p, in)
 	})
@@ -818,8 +868,13 @@ func addGeneralVariant(tx *gorm.DB, userID uint, p *repository.Product, in *Gene
 	if in.Label != nil {
 		labelSlug = slug.Make(*in.Label)
 	}
+	var last int
+	if err := tx.Model(&repository.Variant{}).Where("product_id = ?", p.ID).
+		Select("COALESCE(MAX(sort_order), -1)").Scan(&last).Error; err != nil {
+		return err
+	}
 	v := repository.Variant{ProductID: p.ID, Label: in.Label, Code: repository.VariantCode(p.Code, "", 0, "", labelSlug),
-		Price: in.Price, CompareAtPrice: in.CompareAtPrice, IsActive: in.IsActive}
+		Price: in.Price, CompareAtPrice: in.CompareAtPrice, IsActive: in.IsActive, SortOrder: last + 1}
 	if err := tx.Create(&v).Error; err != nil {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}

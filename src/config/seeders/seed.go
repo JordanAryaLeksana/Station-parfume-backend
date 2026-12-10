@@ -582,7 +582,9 @@ func applyVariant(tx *gorm.DB, id uint, price, compare *int64, active *bool, sto
 
 func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, opts SeedOptions, rep *CatalogReport) error {
 	productIDs := map[string]uint{}
-	for i, r := range rows {
+	labelsKept := map[uint]bool{}
+	variantOrder := map[uint]int{}
+	for _, r := range rows {
 		pid, ok := productIDs[r.ProductCode]
 		if !ok {
 			catID, err := categoryID(catIDs, r.Category)
@@ -603,9 +605,11 @@ func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, opts 
 				if !p.SeedManaged {
 					rep.Adopted = append(rep.Adopted, p.Code)
 				}
-				if !keepTexts(&p, p.Name != r.ProductName, opts, fields, rep) {
+				kept := keepTexts(&p, p.Name != r.ProductName, opts, fields, rep)
+				if !kept {
 					fields["name"] = r.ProductName
 				}
+				labelsKept[p.ID] = kept
 				err = tx.Model(&p).Updates(fields).Error
 				rep.Products.Updated++
 			} else {
@@ -623,22 +627,34 @@ func upsertGeneral(tx *gorm.DB, rows []GeneralRow, catIDs map[string]uint, opts 
 		}
 
 		var v repository.Variant
+		order := variantOrder[pid]
+		variantOrder[pid]++
 		code := repository.VariantCode(r.ProductCode, "", 0, "", Slugify(r.Label))
 		q := tx.Where("product_id = ? AND scent_id IS NULL", pid)
 		if r.Label == "" {
-			q = q.Where("label IS NULL")
+			q = q.Where("(label IS NULL OR code = ?)", code)
 		} else {
 			q = q.Where("(lower(label) = lower(?) OR code = ?)", r.Label, code)
 		}
 		err := q.First(&v).Error
 		switch {
 		case err == nil:
-			if err := tx.Model(&v).Updates(map[string]any{"label": strPtr(r.Label), "sort_order": i}).Error; err != nil {
+			upd := map[string]any{"sort_order": order}
+			current := ""
+			if v.Label != nil {
+				current = *v.Label
+			}
+			if !labelsKept[pid] {
+				upd["label"] = strPtr(r.Label)
+			} else if current != r.Label && !slices.Contains(rep.TextsKept, r.ProductCode) {
+				rep.TextsKept = append(rep.TextsKept, r.ProductCode)
+			}
+			if err := tx.Model(&v).Updates(upd).Error; err != nil {
 				return err
 			}
 			rep.Variants.Updated++
 		case errors.Is(err, gorm.ErrRecordNotFound):
-			v = repository.Variant{ProductID: pid, Label: strPtr(r.Label), SortOrder: i, Code: code}
+			v = repository.Variant{ProductID: pid, Label: strPtr(r.Label), SortOrder: order, Code: code}
 			if err := tx.Create(&v).Error; err != nil {
 				return fmt.Errorf("produk_umum.csv baris %d: %w", r.Line, err)
 			}

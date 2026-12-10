@@ -930,7 +930,14 @@ paths:
       - Admin Katalog
       summary: Tambah varian produk umum
       operationId: post_api_v1_admin_products_id_variants
-      description: '**Peran:** owner, admin.'
+      description: |-
+        **Peran:** owner, admin.
+
+        Menambah satu pilihan ke produk umum, dengan harga dan stok awalnya (tercatat di riwayat stok sebagai `initial`). Pilihan baru diletakkan paling akhir.
+
+        - `label` wajib, dan tidak boleh sama dengan pilihan lain di produk itu (besar kecil huruf tidak dibedakan): 409.
+        - Kalau produk itu baru punya satu pilihan tanpa nama, `existing_label` wajib: nama untuk pilihan itu, supaya pembeli bisa membedakan keduanya. Produk lalu bertanda `texts_edited_at`, jadi seeder tidak mengosongkan nama itu lagi. Untuk produk lain `existing_label` ditolak.
+        - Pilihan yang dijual (`is_active: true`) wajib punya `price`.
       security:
       - bearerAuth: []
       parameters:
@@ -2734,7 +2741,13 @@ components:
       properties:
         label:
           type: string
+          maxLength: 100
           example: Pakai foto
+        existing_label:
+          type: string
+          maxLength: 100
+          example: Tanpa foto
+          description: Hanya untuk POST /admin/products/{id}/variants, dan wajib kalau produknya baru punya satu pilihan tanpa nama. Nama untuk pilihan itu
         price:
           type: integer
           format: int64
