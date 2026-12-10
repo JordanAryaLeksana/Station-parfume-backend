@@ -7,6 +7,13 @@
 | [`../../src/catalog/`](../../src/catalog/) | Aturan bersama: varian tampil dan bisa dibeli atau tidak, harga, stok tersedia, `SetStock`, "buat kombinasi" |
 | [`../../src/config/seeders/`](../../src/config/seeders/) + [`../../seed/`](../../seed/) | Seeder dari CSV (`go run ./seed`), lihat [`seed/README.md`](../../seed/README.md) |
 
+**Update lupa kata sandi (2026-12-10):** tanpa migrasi.
+
+- `GET /auth/forgot-password` menjawab `enabled`: email terpasang (`SMTP_*`) dan `FRONTEND_URL` terisi. Email mati: `POST /auth/forgot-password` menjawab 503, sedangkan tautan yang sudah terkirim tetap bisa dipakai sampai habis waktunya.
+- `POST /auth/forgot-password` (5 per 15 menit per IP) menjawab 200 untuk setiap email yang valid, lalu mencari akun dan mengirim email di latar, jadi jawaban dan waktunya tidak membocorkan akun mana yang terdaftar.
+- Hanya pembeli yang punya kata sandi (`role = user`, `provider = local`) yang dikirimi tautan `FRONTEND_URL/atur-password#token=<token>`. Token 32 byte acak; yang disimpan hanya SHA-256-nya, di Redis: `password-reset:<hash>` berisi id user (30 menit), `password-reset-user:<id>` berisi hash terbaru (tautan baru mematikan yang lama), dan `password-reset-wait:<id>` menahan email berikutnya selama 2 menit.
+- `POST /auth/reset-password` (10 per menit per IP) memeriksa kata sandi dulu (400), lalu memakai token sekali (`GETDEL`; habis, kedaluwarsa, atau tergantikan: 410), mengganti `password_hash`, dan mengakhiri semua sesi akun itu (`revoked-before:<id>`, sama seperti kata sandi baru dari staf). Tidak ada login otomatis: pembeli masuk lagi dengan kata sandi barunya.
+
 **Update hapus produk dari admin (2026-12-10):** kolom `products.removed_at` (migrasi `00009`).
 
 - `DELETE /admin/products/:id` (owner, admin) mengarsipkan produk (`status = archived`) dan mengisi `removed_at`, dalam satu `UPDATE`. Berlaku untuk semua produk, termasuk yang dari CSV. Produk yang sudah dihapus menjawab 200 tanpa perubahan.
