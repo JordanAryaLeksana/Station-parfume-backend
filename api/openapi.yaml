@@ -732,6 +732,8 @@ paths:
         Hanya field yang dikirim yang diubah. Kalau teks produk (nama, deskripsi, inspired_by, audience, occasions, label aroma) benar-benar berubah, `texts_edited_at` diisi dan seeder tidak lagi menimpa teks produk itu dari CSV.
 
         Mengganti nama parfum tidak mengubah `slug` (alamat halaman). Wangian yang namanya sama dengan nama lama produk ikut berganti nama, supaya nama di keranjang dan pesanan tetap cocok; wangian yang namanya berbeda tidak diubah.
+
+        Mengubah `status` menjadi `active` atau `draft` mengembalikan produk yang sudah dihapus: `removed_at` dikosongkan.
       security:
       - bearerAuth: []
       parameters:
@@ -764,6 +766,41 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        default:
+          $ref: '#/components/responses/DefaultError'
+    delete:
+      tags:
+      - Admin Katalog
+      summary: Hapus produk
+      operationId: delete_api_v1_admin_products_id
+      description: |-
+        **Peran:** owner, admin.
+
+        Produk diarsipkan (`status` `archived`) dan bertanda `removed_at`, jadi hilang dari website dan dari halaman staf. Barisnya tetap ada, supaya pesanan, pembayaran, dan riwayat stok yang menyebutnya tetap utuh. Kode dan alamat halamannya tetap terpakai.
+
+        Seeder tidak memunculkannya lagi walaupun barisnya masih ada di CSV, dan menyebutnya di laporan. Produk yang sudah dihapus menjawab 200 tanpa perubahan.
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EmptyEnvelope'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/DefaultError'
   /api/v1/admin/products/{id}/images:
@@ -2313,6 +2350,10 @@ components:
           type: string
           format: date-time
           description: Terisi setelah teks produk (nama, deskripsi, inspired_by, audience, occasions, label aroma) diubah lewat PATCH /admin/products/{id}. Seeder tidak lagi menimpa teks produk ini, kecuali dijalankan dengan -timpa-teks
+        removed_at:
+          type: string
+          format: date-time
+          description: Terisi setelah produk dihapus lewat DELETE /admin/products/{id}. Produknya diarsipkan, dan seeder tidak memunculkannya lagi. PATCH /admin/products/{id} dengan status active atau draft mengosongkannya
         created_at:
           type: string
           format: date-time
@@ -3760,6 +3801,10 @@ components:
           type: string
           format: date-time
           description: Terisi setelah teks produk (nama, deskripsi, inspired_by, audience, occasions, label aroma) diubah lewat PATCH /admin/products/{id}. Seeder tidak lagi menimpa teks produk ini, kecuali dijalankan dengan -timpa-teks
+        removed_at:
+          type: string
+          format: date-time
+          description: Terisi setelah produk dihapus lewat DELETE /admin/products/{id}. Produknya diarsipkan, dan seeder tidak memunculkannya lagi. PATCH /admin/products/{id} dengan status active atau draft mengosongkannya
         created_at:
           type: string
           format: date-time

@@ -25,6 +25,7 @@ func RegisterProductsRoutes(router *gin.RouterGroup) {
 		catalog.POST("/products", controller.AdminCreateProduct)
 		catalog.GET("/products/:id", controller.AdminGetProduct)
 		catalog.PATCH("/products/:id", controller.AdminUpdateProduct)
+		catalog.DELETE("/products/:id", controller.AdminDeleteProduct)
 		catalog.PATCH("/products/:id/rates", controller.AdminSetProductRates)             // tarif per ml semua wangian
 		catalog.PUT("/products/:id/sizes", controller.AdminSetProductSizes)               // ukuran khusus produk
 		catalog.POST("/products/:id/scents", controller.AdminAddScent)                    // + kombinasi otomatis

@@ -131,12 +131,10 @@ func main() {
 			fmt.Printf("CATATAN: %d harga di CSV berbeda dari database dan tidak ditimpa (tarif per ml, harga botol, harga khusus, dan harga produk umum diatur dari halaman admin).\n", rep.PricesKept)
 		}
 		if n := len(rep.TextsKept); n > 0 {
-			shown := rep.TextsKept[:min(n, 10)]
-			more := ""
-			if n > len(shown) {
-				more = fmt.Sprintf(", dan %d lainnya", n-len(shown))
-			}
-			fmt.Printf("CATATAN: teks atau nama pilihan %d produk di CSV berbeda dari database dan tidak ditimpa, karena sudah diubah dari halaman admin: %s%s. Pakai -timpa-teks untuk memaksa isi CSV.\n", n, strings.Join(shown, ", "), more)
+			fmt.Printf("CATATAN: teks atau nama pilihan %d produk di CSV berbeda dari database dan tidak ditimpa, karena sudah diubah dari halaman admin: %s. Pakai -timpa-teks untuk memaksa isi CSV.\n", n, someCodes(rep.TextsKept))
+		}
+		if n := len(rep.Removed); n > 0 {
+			fmt.Printf("CATATAN: %d produk di CSV sudah dihapus dari halaman admin, jadi tidak dimunculkan lagi: %s. Hapus barisnya dari CSV kalau memang tidak dijual lagi.\n", n, someCodes(rep.Removed))
 		}
 		if rep.TextsOverwritten > 0 {
 			fmt.Printf("CATATAN: teks %d produk yang pernah diubah dari halaman admin sekarang mengikuti CSV lagi (-timpa-teks).\n", rep.TextsOverwritten)
@@ -156,6 +154,14 @@ func main() {
 	default:
 		fmt.Println("Seed selesai.")
 	}
+}
+
+func someCodes(codes []string) string {
+	shown := codes[:min(len(codes), 10)]
+	if len(codes) > len(shown) {
+		return fmt.Sprintf("%s, dan %d lainnya", strings.Join(shown, ", "), len(codes)-len(shown))
+	}
+	return strings.Join(shown, ", ")
 }
 
 // load membaca satu CSV; file yang tidak ada dilewati (dianggap kosong).

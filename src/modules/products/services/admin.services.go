@@ -411,6 +411,9 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 	set("weight_gram", in.WeightGram, in.WeightGram != nil)
 	set("track_stock", in.TrackStock, in.TrackStock != nil)
 	set("status", in.Status, in.Status != nil)
+	if in.Status != nil && *in.Status != repository.ProductStatusArchived {
+		upd["removed_at"] = nil
+	}
 	set("sort_order", in.SortOrder, in.SortOrder != nil)
 	if len(upd) == 0 {
 		return AdminGetProduct(id)
@@ -445,6 +448,17 @@ func AdminUpdateProduct(userID, id uint, in *ProductPatch) (*AdminProduct, error
 		return nil, err
 	}
 	return AdminGetProduct(id)
+}
+
+func AdminRemoveProduct(id uint) error {
+	var p repository.Product
+	if err := config.DB.First(&p, id).Error; err != nil {
+		return notFound("product", id, err)
+	}
+	if p.RemovedAt != nil {
+		return nil
+	}
+	return config.DB.Model(&p).Updates(map[string]any{"status": repository.ProductStatusArchived, "removed_at": time.Now()}).Error
 }
 
 func textsChanged(p *repository.Product, in *ProductPatch, occasions repository.Occasions) bool {
