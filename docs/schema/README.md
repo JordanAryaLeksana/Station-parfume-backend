@@ -7,6 +7,13 @@
 | [`../../src/catalog/`](../../src/catalog/) | Aturan bersama: varian tampil dan bisa dibeli atau tidak, harga, stok tersedia, `SetStock`, "buat kombinasi" |
 | [`../../src/config/seeders/`](../../src/config/seeders/) + [`../../seed/`](../../seed/) | Seeder dari CSV (`go run ./seed`), lihat [`seed/README.md`](../../seed/README.md) |
 
+**Update pilihan barang dari admin (2026-12-10):** tanpa migrasi.
+
+- `POST /admin/products/:id/variants` menambah satu pilihan ke produk umum, dengan harga dan stok awal (`stock_movements` `initial`), di urutan paling akhir (`sort_order` terbesar + 1).
+- `label` wajib dan unik per produk tanpa membedakan besar kecil huruf (409). Nama yang kodenya (`<product_code>-<slug label>`) sudah dipakai juga 409, karena `variants.code` unik.
+- Kalau produk itu baru punya satu pilihan tanpa nama, `existing_label` wajib dan menamai pilihan itu (kodenya tetap) dalam transaksi yang sama, lalu produk bertanda `texts_edited_at`. Untuk produk lain `existing_label` ditolak (400).
+- Seeder mencocokkan baris `produk_umum.csv` berlabel kosong dengan pilihan tanpa nama atau dengan kode produknya, tidak menimpa nama pilihan produk yang bertanda `texts_edited_at`, dan menomori urutan pilihan dari CSV per produk, jadi pilihan tambahan dari admin tetap paling akhir.
+
 **Update produk baru dari admin (2026-12-09):** kolom `products.seed_managed` (migrasi `00008`).
 
 - `POST /admin/products` bisa membuat produk yang langsung dijual dalam satu permintaan: parfum dengan `scent` (wangian pertama bernama dan berkode sama dengan produknya, lalu semua kombinasi ukuran × murni/campur), produk umum dengan `variant` (pilihan pertama, harga, dan stok awal yang tercatat di `stock_movements` sebagai `initial`). Semuanya satu transaksi.

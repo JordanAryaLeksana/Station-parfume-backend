@@ -21,7 +21,9 @@ Harga khusus per varian (promo, ukuran spesial) opsional di `varian_parfum.csv` 
 
 **Harga parfum diatur dari admin**, bukan dari CSV: tarif per ml (halaman `/admin/produk`), harga botol (`PATCH /admin/sizes/:id`), dan harga khusus (`PATCH /admin/variants`). CSV hanya mengisi harga yang masih kosong: tarif wangian baru atau yang tarifnya belum ada, harga botol ukuran baru, dan harga khusus varian yang belum punya. Harga yang sudah ada di database tidak pernah ditimpa seeder. Kalau isi CSV berbeda dari database, seeder menyebut jumlahnya di akhir (`CATATAN: n harga di CSV berbeda dari database dan tidak ditimpa`). Harga produk umum sama: kolom `harga` di `produk_umum.csv` hanya mengisi pilihan yang belum punya harga, lalu harga diubah dari halaman `/admin/produk/barang`.
 
-**Teks yang diubah dari admin tidak ditimpa.** Produk yang nama, deskripsi, Inspired by, label aroma, untuk, atau cocok untuk-nya diubah dari halaman `/admin/produk` ditandai (`products.texts_edited_at`). Seeder melewati teks produk itu, juga nama wangiannya, dan menyebut produk yang isinya berbeda dari CSV di akhir (`CATATAN: teks n produk di CSV berbeda dari database dan tidak ditimpa`). Produk yang belum pernah diubah dari admin tetap mengikuti CSV. `go run ./seed -timpa-teks` memaksa isi CSV untuk semua produk dan menghapus tandanya.
+**Teks yang diubah dari admin tidak ditimpa.** Produk yang nama, deskripsi, Inspired by, label aroma, untuk, atau cocok untuk-nya diubah dari halaman `/admin/produk` ditandai (`products.texts_edited_at`). Seeder melewati teks produk itu, juga nama wangiannya, dan menyebut produk yang isinya berbeda dari CSV di akhir (`CATATAN: teks atau nama pilihan n produk di CSV berbeda dari database dan tidak ditimpa`). Produk yang belum pernah diubah dari admin tetap mengikuti CSV. `go run ./seed -timpa-teks` memaksa isi CSV untuk semua produk dan menghapus tandanya.
+
+**Pilihan barang dari admin tetap ada.** Pilihan yang ditambahkan dari halaman `/admin/produk/barang` ke barang dari CSV tidak dinonaktifkan seeder (pilihan produk umum yang tidak ada di CSV memang tidak pernah disentuh) dan tetap paling akhir, karena urutan pilihan dari CSV dinomori per produk. Barang yang tadinya hanya punya satu pilihan tanpa nama mendapat nama untuk pilihan itu saat pilihan kedua ditambahkan. Produknya lalu bertanda `texts_edited_at`, jadi seed berikutnya tidak mengosongkan nama itu dan tidak membuat pilihan kembar: baris CSV berlabel kosong dicocokkan dengan pilihan tanpa nama atau dengan kode produknya. `-timpa-teks` mengembalikan nama itu seperti di CSV (kosong).
 
 **Produk yang dibuat dari admin tidak disentuh.** Parfum atau barang yang ditambahkan dari halaman `/admin/produk` tidak ada di CSV dan bertanda `products.seed_managed = false`. Seeder tidak mengarsipkannya, tidak menonaktifkan wangiannya, dan tidak mengubah teks atau harganya; ia hanya menghitung ulang urutan abjad parfum itu di antara parfum dari CSV. Tampil atau tidaknya diatur dari halaman admin.
 
@@ -69,7 +71,7 @@ Aturan seeder:
 - Aman dijalankan berulang. Data dicocokkan lewat kode (`group_code`, `code`, `product_code`), ukuran lewat `volume_ml`.
 - **Kolom kosong = tidak diubah.** Stok, teks, dan harga yang sudah diisi admin lewat website tidak terhapus kalau seeder dijalankan lagi dengan kolom kosong.
 - **Harga tidak ditimpa.** Tarif per ml, harga botol, harga khusus varian parfum, dan harga produk umum hanya diisi kalau di database masih kosong. Setelah itu harga diubah dari admin, dan kolom CSV yang terisi dengan angka lain dilewati (jumlahnya dicetak sebagai `CATATAN`). Pilihan produk umum yang dimatikan dari admin tetap mati selama kolom `aktif`-nya kosong.
-- **Teks yang diubah admin tidak ditimpa.** Seeder melewati nama, deskripsi, Inspired by, label aroma, untuk, dan cocok untuk produk yang bertanda `texts_edited_at`, juga nama wangiannya. Kolom lain produk itu (kategori, grade, ukuran, `aktif`, urutan) tetap mengikuti CSV, begitu juga stok produk umum yang diisi di CSV. `-timpa-teks` memaksa isi CSV.
+- **Teks yang diubah admin tidak ditimpa.** Seeder melewati nama, deskripsi, Inspired by, label aroma, untuk, dan cocok untuk produk yang bertanda `texts_edited_at`, juga nama wangiannya dan nama pilihan produk umumnya. Kolom lain produk itu (kategori, grade, ukuran, `aktif`, urutan) tetap mengikuti CSV, begitu juga stok produk umum yang diisi di CSV. `-timpa-teks` memaksa isi CSV.
 - Setiap wangian otomatis dibuatkan semua kombinasi ukuran (default atau khusus produk) × Murni/Campur, langsung berharga sesuai rumus.
 - Tidak ada yang dihapus. Wangian/produk parfum yang tidak ada lagi di `wangian.csv` dinonaktifkan, kecuali yang dibuat dari halaman admin (`seed_managed = false`): itu tidak disentuh.
 - Wangian **tidak bisa dipindah** ke produk lain: `code` yang sudah tersimpan terikat ke produknya. Seeder menolak dengan pesan "sudah milik produk lain" dan tidak menyimpan apa pun.
@@ -203,7 +205,7 @@ Kasturi Kijang,Kasturi Kijang,kasturi-kasturi-kijang,50,campur,,,tidak
 |---|---|
 | `product_code` | kode produk, huruf kecil + `-` |
 | `product_name`, `category` | nama & kategori. Nama dilewati untuk produk yang namanya sudah diubah dari halaman admin |
-| `label` | nama pilihan ("Pakai foto", "Lemon"); kosong kalau tidak ada pilihan |
+| `label` | nama pilihan ("Pakai foto", "Lemon"); kosong kalau tidak ada pilihan. Nama yang diberi dari halaman admin tidak ditimpa |
 | `harga` | hanya mengisi pilihan yang belum punya harga (pilihan itu langsung aktif); harga yang sudah ada diubah dari halaman admin |
 | `stok`, `aktif` | kosong = tidak diubah |
 | `weight_gram` | berat kirim |
