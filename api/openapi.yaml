@@ -1306,6 +1306,23 @@ paths:
             Location:
               schema:
                 type: string
+  /api/v1/auth/google/status:
+    get:
+      tags:
+      - Auth
+      summary: Apakah login Google aktif
+      operationId: get_api_v1_auth_google_status
+      description: true kalau GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL dan FRONTEND_URL terisi. Selama false, halaman masuk dan daftar tidak menampilkan tombol Google dan GET /auth/google menjawab 503.
+      security: []
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GoogleLoginStatusEnvelope'
+        default:
+          $ref: '#/components/responses/DefaultError'
   /api/v1/auth/login:
     post:
       tags:
@@ -2918,6 +2935,27 @@ components:
           type: integer
           minimum: 0
           description: Stok awal; tercatat di riwayat stok sebagai `initial`. Kosong = 0
+    GoogleLoginStatus:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+          description: false = GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URL atau FRONTEND_URL belum diisi
+      required:
+      - enabled
+      additionalProperties: false
+    GoogleLoginStatusEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+          example: OK
+        data:
+          $ref: '#/components/schemas/GoogleLoginStatus'
+      required:
+      - message
+      - data
+      additionalProperties: false
     Health:
       type: object
       properties:

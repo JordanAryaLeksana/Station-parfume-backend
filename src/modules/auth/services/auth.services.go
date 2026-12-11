@@ -195,6 +195,10 @@ func cookieSecure() bool {
 	return strings.HasPrefix(authhandler.GoogleOauthConfig.RedirectURL, "https://")
 }
 
+func GoogleLoginEnabled() bool {
+	return authhandler.GoogleConfigured()
+}
+
 // HandleGoogleLogin: buat state acak, simpan di cookie HttpOnly (10 menit),
 // lalu redirect ke halaman persetujuan Google.
 func HandleGoogleLogin(c *gin.Context) {

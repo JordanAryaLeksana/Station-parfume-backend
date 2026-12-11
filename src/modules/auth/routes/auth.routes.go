@@ -21,6 +21,7 @@ func RegisterAuthRoutes(router *gin.RouterGroup) {
 		auth.POST("/reset-password", ratelimit.Limit("reset-password", 10, time.Minute), controller.ResetPassword)
 		auth.GET("/google", controller.GoogleLogin)
 		auth.GET("/google/callback", controller.GoogleCallback)
+		auth.GET("/google/status", controller.GoogleStatus)
 		auth.POST("/logout", authmiddlewares.AuthMiddleware(os.Getenv("JWT_SECRET")), controller.Logout)
 		auth.POST("/refresh", ratelimit.Limit("refresh", 30, time.Minute),
 			authmiddlewares.RefreshTokenMiddleware(os.Getenv("JWT_REFRESH_SECRET")), controller.RefreshToken)

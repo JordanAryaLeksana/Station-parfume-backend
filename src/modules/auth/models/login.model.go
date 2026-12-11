@@ -9,6 +9,10 @@ type GoogleUserInfo struct {
 	Picture       string `json:"picture"`
 }
 
+type GoogleLoginStatus struct {
+	Enabled bool `json:"enabled"`
+}
+
 type LoginRequest struct {
 	Email    string `json:"email" binding:"required,email"`
 	Password string `json:"password" binding:"required,min=8,max=72"`
