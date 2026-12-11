@@ -1,8 +1,18 @@
-# HTTPS otomatis (Let's Encrypt) untuk domain API. DNS A/AAAA domain harus
-# sudah menunjuk ke VPS dan port 80/443 terbuka. Untuk uji lokal: API_DOMAIN=localhost.
+# HTTPS otomatis (Let's Encrypt) untuk domain website, www-nya, dan domain API.
+# DNS A ketiganya harus sudah menunjuk ke VPS (tanpa AAAA) dan port 80/443 terbuka.
+# Untuk uji lokal: WEB_DOMAIN=sp.localhost dan API_DOMAIN=api.sp.localhost.
 # Access log Caddy sengaja tidak dinyalakan: URL bisa berisi kode OAuth;
 # aplikasi sendiri mencatat request tanpa query string.
 {$API_DOMAIN} {
 	encode zstd gzip
 	reverse_proxy api:8080
+}
+
+{$WEB_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3000
+}
+
+www.{$WEB_DOMAIN} {
+	redir https://{$WEB_DOMAIN}{uri} permanent
 }

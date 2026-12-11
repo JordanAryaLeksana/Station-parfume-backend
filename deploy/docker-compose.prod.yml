@@ -1,8 +1,8 @@
-# Production di satu VPS: Caddy (HTTPS otomatis) → api → Postgres + Redis.
+# Production di satu VPS: Caddy (HTTPS otomatis) → web (Next.js) & api → Postgres + Redis.
 # Panduan lengkap: docs/deploy-vps.md. Env: deploy/.env.prod.
-#   deploy/update.sh               # deploy pertama & setiap update (backup → build → migrasi → api)
+#   deploy/update.sh               # deploy pertama & setiap update (backup → build → migrasi → api → web)
 #   deploy/compose.sh ps|logs|...  # perintah docker compose lain
-# Hanya Caddy yang membuka port ke internet; api, db, redis hanya di jaringan
+# Hanya Caddy yang membuka port ke internet; web, api, db, redis hanya di jaringan
 # internal. migrate jalan sekali setiap deploy; api baru start setelah migrasi sukses.
 name: station-parfume
 
@@ -88,6 +88,30 @@ services:
     networks: [internal]
     logging: *logging
 
+  web:
+    image: station-parfume-web:latest
+    build:
+      context: ${WEB_SOURCE:-../../Station-parfume-frontend}
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:?isi NEXT_PUBLIC_API_BASE_URL di .env.prod}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?isi NEXT_PUBLIC_SITE_URL di .env.prod}
+        NEXT_PUBLIC_WHATSAPP_NUMBER: ${NEXT_PUBLIC_WHATSAPP_NUMBER:-}
+    restart: unless-stopped
+    environment:
+      API_INTERNAL_BASE_URL: http://api:8080/api/v1
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      - web-cache:/app/.next/cache
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    depends_on:
+      api:
+        condition: service_healthy
+    expose: ["3000"]
+    networks: [internal]
+    logging: *logging
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -96,6 +120,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       API_DOMAIN: ${API_DOMAIN:?isi API_DOMAIN di .env.prod}
+      WEB_DOMAIN: ${WEB_DOMAIN:?isi WEB_DOMAIN di .env.prod}
     # Hanya IPv4: lewat IPv6 Docker meneruskan koneksi via proxy-nya sendiri,
     # sehingga semua pengunjung IPv6 terlihat ber-IP sama (172.30.10.1) dan
     # berbagi batas rate limit. Jadi DNS cukup record A (lihat runbook).
@@ -109,6 +134,8 @@ services:
       - caddy-config:/config
     depends_on:
       api:
+        condition: service_started
+      web:
         condition: service_started
     networks: [internal]
     logging: *logging
@@ -126,3 +153,4 @@ volumes:
   redis-data:
   caddy-data:
   caddy-config:
+  web-cache:
