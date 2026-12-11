@@ -95,7 +95,7 @@ Database baru (belum pernah di-seed) tidak perlu reset.
 
 ### Percobaan 2026-12-07: nama lama dan "Inspired by" di website
 
-Katalog kembali memakai nama lama (seperti sebelum 2026-11-27), dan teks "Inspired by" tampil ke pembeli. Ini percobaan di production; kalau ada kendala, katalog kembali ke nama tanpa merek.
+Katalog kembali memakai nama lama (seperti sebelum 2026-11-27), dan teks "Inspired by" tampil ke pembeli. Nama lama masih percobaan di production; kalau ada kendala, katalog kembali ke nama tanpa merek. "Inspired by" tetap tampil seterusnya (keputusan 2026-12-10).
 
 - `wangian.csv` dan `produk_umum.csv` berisi nama dan code lama. Kolom `untuk`, `cocok_untuk`, dan `deskripsi` tetap.
 - Kolom `inspired_by` kembali ada di `wangian.csv`. Endpoint publik mengirimnya, dan pencarian publik ikut mencarinya.
@@ -103,7 +103,7 @@ Katalog kembali memakai nama lama (seperti sebelum 2026-11-27), dan teks "Inspir
 - File tanpa merek disimpan di `seed/internal/tanpa-merek/` (tidak di-commit): peta ganti nama, peta merek hasil riset, dan peta foto.
 - Cek dulu dengan `go run ./seed -dry-run`. Pada database yang masih bernama tanpa merek, hasilnya `ganti nama: 127`, `produk: 0 baru`, dan `dinonaktifkan: 0` (diuji 2026-12-07 di database sementara). Kalau ada produk baru atau yang dinonaktifkan, `internal/ganti-nama.csv` tidak terbaca di mesin itu: jangan lanjutkan, karena produk akan mendapat ID baru.
 
-Kembali ke nama tanpa merek: batalkan commit percobaan ini (`git revert`), salin `internal/tanpa-merek/ganti-nama.csv` dan `internal/tanpa-merek/inspired_by.csv` kembali ke `internal/`, lalu `go run ./seed -dry-run` dan `go run ./seed`. Kalau dry run menyebut `CATATAN: teks n produk ... tidak ditimpa`, produk itu pernah diubah dari halaman admin dan akan tetap memakai nama lamanya: jalankan dengan `-timpa-teks` supaya semua nama dan Inspired by ikut kembali (perubahan teks dari admin untuk produk itu hilang).
+Kembali ke nama tanpa merek (langkah ini juga mengembalikan "Inspired by" ke catatan internal, jadi sejak 2026-12-10 sesuaikan dulu supaya kolom `inspired_by` dan teksnya tetap ada): batalkan commit percobaan ini (`git revert`), salin `internal/tanpa-merek/ganti-nama.csv` dan `internal/tanpa-merek/inspired_by.csv` kembali ke `internal/`, lalu `go run ./seed -dry-run` dan `go run ./seed`. Kalau dry run menyebut `CATATAN: teks n produk ... tidak ditimpa`, produk itu pernah diubah dari halaman admin dan akan tetap memakai nama lamanya: jalankan dengan `-timpa-teks` supaya semua nama dan Inspired by ikut kembali (perubahan teks dari admin untuk produk itu hilang).
 
 ## `wangian.csv`
 
