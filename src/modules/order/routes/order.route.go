@@ -35,4 +35,9 @@ func RegisterOrderRoutes(rg *gin.RouterGroup) {
 		admin.PATCH("/:id/delivery", controller.AdminChangeDeliveryHandler)
 		admin.POST("/:id/refund", controller.AdminRefundOrderHandler)
 	}
+
+	stats := rg.Group("/admin/stats", authMiddleware.AuthMiddleware(os.Getenv("JWT_SECRET")), authMiddleware.RoleBasedAccess(repository.RoleOwner, repository.RoleAdmin))
+	{
+		stats.GET("/sales", controller.AdminSalesStatsHandler)
+	}
 }

@@ -1175,6 +1175,45 @@ paths:
           $ref: '#/components/responses/NotFound'
         default:
           $ref: '#/components/responses/DefaultError'
+  /api/v1/admin/stats/sales:
+    get:
+      tags:
+      - Admin Pesanan
+      summary: Penjualan per hari (pesanan dibayar dikurangi dana kembali)
+      operationId: get_api_v1_admin_stats_sales
+      description: '**Peran:** owner, admin. Hari dihitung dalam WIB. Pesanan masuk ke hari `paid_at`-nya (status apa pun, asal sudah dibayar) dengan nilai `subtotal` (barang saja, ongkir tidak termasuk); dana kembali masuk ke hari `refunded_at`-nya dengan `refund_amount`. `days` memuat setiap hari dari `from` sampai `to`, termasuk hari tanpa penjualan.'
+      security:
+      - bearerAuth: []
+      parameters:
+      - name: from
+        in: query
+        required: false
+        description: Hari pertama (YYYY-MM-DD, WIB). Default 29 hari sebelum `to`, jadi 30 hari.
+        schema:
+          type: string
+          format: date
+      - name: to
+        in: query
+        required: false
+        description: Hari terakhir (YYYY-MM-DD, WIB). Default hari ini. Rentang paling panjang 366 hari; `from` tidak boleh setelah `to`.
+        schema:
+          type: string
+          format: date
+      responses:
+        '200':
+          description: Berhasil
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SalesStatsEnvelope'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        default:
+          $ref: '#/components/responses/DefaultError'
   /api/v1/admin/variants:
     patch:
       tags:
@@ -4532,6 +4571,93 @@ components:
       required:
       - token
       - password
+      additionalProperties: false
+    SalesDay:
+      type: object
+      properties:
+        date:
+          type: string
+          format: date
+          example: '2026-12-12'
+        orders:
+          type: integer
+          description: Pesanan yang dibayar
+        gross:
+          type: integer
+          format: int64
+          description: Jumlah `subtotal` pesanan yang dibayar (rupiah)
+        refunds:
+          type: integer
+          format: int64
+          description: Dana yang dikembalikan (rupiah)
+        net:
+          type: integer
+          format: int64
+          description: gross dikurangi refunds; bisa negatif
+      required:
+      - date
+      - orders
+      - gross
+      - refunds
+      - net
+      additionalProperties: false
+    SalesFigures:
+      type: object
+      properties:
+        orders:
+          type: integer
+          description: Pesanan yang dibayar
+        gross:
+          type: integer
+          format: int64
+          description: Jumlah `subtotal` pesanan yang dibayar (rupiah)
+        refunds:
+          type: integer
+          format: int64
+          description: Dana yang dikembalikan (rupiah)
+        net:
+          type: integer
+          format: int64
+          description: gross dikurangi refunds; bisa negatif
+      required:
+      - orders
+      - gross
+      - refunds
+      - net
+      additionalProperties: false
+    SalesStats:
+      type: object
+      properties:
+        from:
+          type: string
+          format: date
+          example: '2026-11-13'
+        to:
+          type: string
+          format: date
+          example: '2026-12-12'
+        days:
+          type: array
+          items:
+            $ref: '#/components/schemas/SalesDay'
+        total:
+          $ref: '#/components/schemas/SalesFigures'
+      required:
+      - from
+      - to
+      - days
+      - total
+      additionalProperties: false
+    SalesStatsEnvelope:
+      type: object
+      properties:
+        message:
+          type: string
+        data:
+          $ref: '#/components/schemas/SalesStats'
+      required:
+      - message
+      - data
       additionalProperties: false
     Scent:
       type: object

@@ -75,3 +75,27 @@ type ChangeDeliveryDTO struct {
 	DeliveryMethod string  `json:"delivery_method" validate:"required,oneof=pickup"`
 	Note           *string `json:"note" validate:"omitempty,max=500"`
 }
+
+type SalesStatsQuery struct {
+	From string `form:"from"`
+	To   string `form:"to"`
+}
+
+type SalesFigures struct {
+	Orders  int64 `json:"orders"`
+	Gross   int64 `json:"gross"`
+	Refunds int64 `json:"refunds"`
+	Net     int64 `json:"net"`
+}
+
+type SalesDay struct {
+	Date string `json:"date"`
+	SalesFigures
+}
+
+type SalesStats struct {
+	From  string       `json:"from"`
+	To    string       `json:"to"`
+	Days  []SalesDay   `json:"days"`
+	Total SalesFigures `json:"total"`
+}

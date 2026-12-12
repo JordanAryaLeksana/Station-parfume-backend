@@ -35,6 +35,20 @@ func AdminOrderCountsHandler(c *gin.Context) {
 	response.OK(c, "Order counts retrieved successfully", counts)
 }
 
+func AdminSalesStatsHandler(c *gin.Context) {
+	var query models.SalesStatsQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		httperror.BadRequestError(c, "invalid query")
+		return
+	}
+	stats, err := services.SalesStats(query)
+	if err != nil {
+		writeError(c, err)
+		return
+	}
+	response.OK(c, "Sales stats retrieved successfully", stats)
+}
+
 func AdminGetOrderHandler(c *gin.Context) {
 	order, err := services.FindAdminOrder(c.Param("id"), c.GetString("role"))
 	if err != nil {
