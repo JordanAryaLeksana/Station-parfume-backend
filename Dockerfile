@@ -5,7 +5,7 @@
 # code, tanpa .env, tanpa .git (lihat .dockerignore), tanpa shell, user non-root.
 
 # ---------------------------------------------------------------- build
-FROM golang:1.27.4-alpine AS build
+FROM golang:1.27.5-alpine AS build
 WORKDIR /src
 # Modul dulu: layer ini dipakai ulang selama go.mod/go.sum tidak berubah.
 COPY go.mod go.sum ./

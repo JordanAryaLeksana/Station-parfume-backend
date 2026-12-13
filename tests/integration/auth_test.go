@@ -4,6 +4,7 @@ package integration
 
 import (
 	"backend/src/config"
+	authhandler "backend/src/utils/AuthHandler"
 	"context"
 	"fmt"
 	"net/http"
@@ -109,6 +110,15 @@ func TestAuth(t *testing.T) {
 	flushRateLimit(t)
 
 	// ---------------- Google OAuth
+	r = call(t, "GET", "/api/v1/auth/google/status", "", nil)
+	check(t, "Google terisi: status aktif", r.Status == 200 && r.Data()["enabled"] == true, r.Status, string(r.Raw))
+	clientID := authhandler.GoogleOauthConfig.ClientID
+	authhandler.GoogleOauthConfig.ClientID = ""
+	r = call(t, "GET", "/api/v1/auth/google/status", "", nil)
+	check(t, "Google kosong: status mati", r.Status == 200 && r.Data()["enabled"] == false, r.Status, string(r.Raw))
+	check(t, "Google kosong: /auth/google 503", call(t, "GET", "/api/v1/auth/google", "", nil).Status == 503)
+	authhandler.GoogleOauthConfig.ClientID = clientID
+
 	r = call(t, "GET", "/api/v1/auth/google", "", nil)
 	loc, _ := url.Parse(r.Header.Get("Location"))
 	state := loc.Query().Get("state")

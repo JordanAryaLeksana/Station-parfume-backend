@@ -115,6 +115,10 @@ func ResetPassword(c *gin.Context) {
 func GoogleLogin(c *gin.Context)    { services.HandleGoogleLogin(c) }
 func GoogleCallback(c *gin.Context) { services.HandleGoogleCallback(c) }
 
+func GoogleStatus(c *gin.Context) {
+	response.OK(c, "Google Login Status", models.GoogleLoginStatus{Enabled: services.GoogleLoginEnabled()})
+}
+
 // Logout: header Authorization = access token; body opsional {"refresh_token": "..."}.
 func Logout(c *gin.Context) {
 	var input models.LogoutRequest

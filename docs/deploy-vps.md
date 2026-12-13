@@ -1,8 +1,9 @@
 # Deploy ke VPS sendiri
 
-Panduan langkah demi langkah untuk menjalankan backend Station Parfume di satu VPS
-dengan Docker Compose dan HTTPS otomatis. Semua perintah di sini sudah diuji lokal
-(lihat [Hasil uji](#hasil-uji-lokal-2026-11-11)).
+Panduan langkah demi langkah untuk menjalankan backend dan website (frontend) Station
+Parfume di satu VPS dengan Docker Compose dan HTTPS otomatis. Semua perintah di sini sudah
+diuji lokal (lihat [Hasil uji](#hasil-uji-lokal-2026-11-11) dan
+[Hasil uji website](#hasil-uji-lokal-website-2026-12-11)).
 
 > **Pembayaran live** baru bisa setelah akun DOKU terverifikasi (production). Sebelum itu
 > server tetap bisa di-deploy dengan key SANDBOX DOKU, atau tanpa key sama sekali
@@ -14,30 +15,38 @@ Semua dijalankan dari folder repo di VPS (`~/Station-parfume-backend`).
 
 | Perintah | Fungsi |
 |---|---|
-| `deploy/update.sh` | Deploy pertama **dan** setiap update: backup → build → migrasi → ganti api |
+| `deploy/update.sh` | Deploy pertama **dan** setiap update: backup → build → migrasi → ganti api → ganti web |
 | `deploy/compose.sh ps` | Status semua container |
-| `deploy/compose.sh logs -f --tail 100 api` | Log api (ganti `api` dengan `caddy`, `db`, `redis`, `migrate`) |
+| `deploy/compose.sh logs -f --tail 100 api` | Log api (ganti `api` dengan `web`, `caddy`, `db`, `redis`, `migrate`) |
 | `deploy/compose.sh up -d` | Terapkan perubahan `deploy/.env.prod` |
 | `deploy/backup.sh` | Backup database sekarang |
 
 ## Gambaran
 
 ```
-Internet ──80/443 (IPv4)──▶ caddy ──▶ api:8080 ──▶ db    (Postgres 17, volume db-data)
-                            HTTPS otomatis    └──▶ redis (Redis 7, password, AOF, volume redis-data)
-                            Let's Encrypt
+Internet ──80/443 (IPv4)──▶ caddy ──WEB_DOMAIN──▶ web:3000 (website Next.js)
+                            HTTPS otomatis            │ masuk/daftar & katalog
+                            Let's Encrypt             ▼
+                                  └────API_DOMAIN──▶ api:8080 ──▶ db    (Postgres 17, volume db-data)
+                                                              └──▶ redis (Redis 7, password, AOF, volume redis-data)
+www.WEB_DOMAIN: dialihkan Caddy ke WEB_DOMAIN
 migrate: jalan sekali setiap deploy, sebelum api start (image yang sama dengan api)
 ```
 
 - Satu VPS, semua service di Docker Compose (`deploy/docker-compose.prod.yml`).
-- **Hanya Caddy** yang membuka port ke internet. api, db, dan redis hanya ada di jaringan
-  internal Docker `172.30.10.0/24`.
-- Container api & migrate: user non-root, filesystem read-only, tanpa capability Linux.
+- **Hanya Caddy** yang membuka port ke internet. web, api, db, dan redis hanya ada di
+  jaringan internal Docker `172.30.10.0/24`.
+- Server website memanggil api langsung lewat jaringan internal (`http://api:8080`) dan
+  meneruskan IP pembeli dari Caddy, jadi batas login tetap per pembeli. Browser pembeli
+  memanggil api lewat `API_DOMAIN`.
+- Container web, api & migrate: user non-root, filesystem read-only, tanpa capability Linux.
+  web hanya boleh menulis ke cache gambarnya (volume `web-cache`) dan `/tmp`.
 
 | File | Isi |
 |---|---|
-| `deploy/docker-compose.prod.yml` | Definisi service caddy, api, migrate, db, redis |
-| `deploy/Caddyfile` | `API_DOMAIN` → `api:8080`, HTTPS otomatis, kompresi |
+| `deploy/docker-compose.prod.yml` | Definisi service caddy, web, api, migrate, db, redis |
+| `Dockerfile` di repo frontend | Image website. Dibangun service web dari `../Station-parfume-frontend` (atau `WEB_SOURCE`) |
+| `deploy/Caddyfile` | `WEB_DOMAIN` → `web:3000` (www dialihkan ke `WEB_DOMAIN`), `API_DOMAIN` → `api:8080`, HTTPS otomatis, kompresi |
 | `deploy/.env.prod.example` | Contoh env production. Salinannya `deploy/.env.prod` berisi secret (di `.gitignore`) |
 | `deploy/update.sh` | Deploy/update aman |
 | `deploy/compose.sh` | `docker compose` dengan file & env production |
@@ -45,12 +54,15 @@ migrate: jalan sekali setiap deploy, sebelum api start (image yang sama dengan a
 
 ## 1. Kebutuhan
 
-- **VPS** Ubuntu 24.04 LTS, 1–2 vCPU, **2 GB RAM**, SSD 25–40 GB. Lokasi Jakarta atau
-  Singapura supaya dekat dengan pembeli.
-  - Image dibangun di VPS. Build Go butuh ±1 GB RAM, jadi untuk RAM ≤ 2 GB tambahkan swap
-    (langkah 2).
-- **Domain/subdomain untuk API**, mis. `api.tokoanda.com`, plus akses ke pengaturan DNS-nya.
-- Akses repo GitHub dari VPS (deploy key read-only, langkah 4).
+- **VPS** Ubuntu 24.04 LTS, 2 vCPU, **4 GB RAM**, SSD 40 GB. Lokasi Jakarta atau Singapura
+  supaya dekat dengan pembeli.
+  - Image dibangun di VPS, dan image api serta website dibangun bersamaan. Build website
+    (Next.js) butuh ±1,5 GB RAM dan build Go ±1 GB, di samping container yang sedang
+    jalan. Karena itu 4 GB RAM ditambah swap 2 GB (langkah 2).
+- **Domain website**, mis. `tokoanda.com` (dengan `www.tokoanda.com`), dan **subdomain untuk
+  API**, mis. `api.tokoanda.com`, plus akses ke pengaturan DNS-nya.
+- Akses kedua repo GitHub (backend dan frontend) dari VPS: satu deploy key read-only per
+  repo (langkah 4).
 
 ## 2. Siapkan VPS (sekali)
 
@@ -112,7 +124,7 @@ docker compose version            # cek terpasang
 Anggota grup `docker` setara root. Jadi hanya user `deploy` yang dimasukkan, dan login
 SSH-nya hanya pakai key.
 
-**Swap 2 GB** (kalau RAM ≤ 2 GB):
+**Swap 2 GB** (juga di VPS 4 GB, supaya build tidak mati kehabisan memori):
 
 ```bash
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
@@ -121,39 +133,56 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 ## 3. DNS
 
-- Buat record **A**: `api.tokoanda.com` → IP publik (IPv4) VPS.
-- **Jangan buat record AAAA (IPv6).**
+- Buat tiga record **A** ke IP publik (IPv4) VPS: `tokoanda.com`, `www.tokoanda.com`, dan
+  `api.tokoanda.com`.
+- **Jangan buat record AAAA (IPv6)** untuk ketiganya. Hapus juga AAAA bawaan penyedia
+  domain kalau ada.
   - Caddy sengaja hanya dibuka di IPv4.
   - Lewat IPv6, Docker meneruskan koneksi melalui proxy-nya sendiri. Akibatnya semua
     pengunjung IPv6 terlihat ber-IP sama (`172.30.10.1`) dan berbagi batas rate limit login
     (terbukti saat uji).
   - Pengunjung dari jaringan IPv6 tetap bisa masuk lewat IPv4.
-- Cek dengan `dig +short api.tokoanda.com`: hasilnya harus IP VPS. Tunggu sampai benar
-  sebelum langkah 5, karena Caddy butuh DNS ini untuk mengambil sertifikat HTTPS.
+- Cek dengan `dig +short tokoanda.com www.tokoanda.com api.tokoanda.com`: ketiganya harus
+  IP VPS. `dig +short AAAA tokoanda.com` harus kosong, begitu juga untuk www dan api.
+  Tunggu sampai benar sebelum langkah 5, karena Caddy butuh DNS ini untuk mengambil
+  sertifikat HTTPS.
 
 ## 4. Ambil kode & isi env
 
-**Deploy key read-only** (VPS hanya bisa membaca repo, tidak bisa push):
+**Deploy key read-only, satu per repo** (VPS hanya bisa membaca repo, tidak bisa push).
+GitHub menolak satu deploy key dipakai di dua repo, jadi buat dua:
 
 ```bash
-ssh-keygen -t ed25519 -f ~/.ssh/station_parfume_deploy -N '' -C deploy-vps
-cat ~/.ssh/station_parfume_deploy.pub
+ssh-keygen -t ed25519 -f ~/.ssh/station_parfume_backend -N '' -C deploy-vps-backend
+ssh-keygen -t ed25519 -f ~/.ssh/station_parfume_frontend -N '' -C deploy-vps-frontend
+cat ~/.ssh/station_parfume_backend.pub ~/.ssh/station_parfume_frontend.pub
 ```
 
-1. Tempel isi `.pub` di GitHub → repo → *Settings* → *Deploy keys* → *Add deploy key*.
-   Biarkan *Allow write access* **tidak** dicentang.
-2. Pakai key itu untuk github.com dan clone repo:
+1. Tempel isi `station_parfume_backend.pub` di GitHub → repo backend → *Settings* →
+   *Deploy keys* → *Add deploy key*, dan `station_parfume_frontend.pub` dengan cara yang
+   sama di repo frontend. Biarkan *Allow write access* **tidak** dicentang.
+2. Beri tiap key nama host sendiri, lalu clone kedua repo **berdampingan** di home. Service
+   web dibangun dari `../Station-parfume-frontend`, dilihat dari folder repo backend:
 
 ```bash
 cat >> ~/.ssh/config <<'EOF'
-Host github.com
-  IdentityFile ~/.ssh/station_parfume_deploy
+Host github-backend
+  HostName github.com
+  IdentityFile ~/.ssh/station_parfume_backend
+  IdentitiesOnly yes
+Host github-frontend
+  HostName github.com
+  IdentityFile ~/.ssh/station_parfume_frontend
   IdentitiesOnly yes
 EOF
 chmod 600 ~/.ssh/config
-git clone git@github.com:<akun>/<repo>.git ~/Station-parfume-backend
+git clone git@github-backend:<akun>/Station-parfume-backend.git ~/Station-parfume-backend
+git clone git@github-frontend:<akun>/Station-parfume-frontend.git ~/Station-parfume-frontend
 cd ~/Station-parfume-backend
 ```
+
+Repo frontend ada di folder lain? Isi `WEB_SOURCE` di `deploy/.env.prod` dengan path
+lengkapnya.
 
 **Isi env production.** Empat secret dibuat acak langsung ke file, tanpa tampil di layar:
 
@@ -170,9 +199,13 @@ Yang wajib diganti di `nano`:
 
 | Variabel | Isi |
 |---|---|
+| `WEB_DOMAIN` | `tokoanda.com` (tanpa `https://` dan tanpa `www`) |
 | `API_DOMAIN` | `api.tokoanda.com` (tanpa `https://`) |
 | `FRONTEND_URL` | `https://tokoanda.com` |
 | `CORS_ALLOWED_ORIGINS` | Semua domain frontend, mis. `https://tokoanda.com,https://www.tokoanda.com` |
+| `NEXT_PUBLIC_API_BASE_URL` | `https://api.tokoanda.com/api/v1` |
+| `NEXT_PUBLIC_SITE_URL` | `https://tokoanda.com` |
+| `NEXT_PUBLIC_WHATSAPP_NUMBER` | Nomor WhatsApp toko, mis. `6281234567890` (tanpa `+` dan spasi). Kosong = tombol WhatsApp di website hilang |
 | `GOOGLE_REDIRECT_URL` | `https://api.tokoanda.com/api/v1/auth/google/callback` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Dari Google Cloud Console (boleh kosong dulu) |
 | `DOKU_CLIENT_ID` / `DOKU_SECRET_KEY` / `DOKU_IS_PRODUCTION` | Dari dashboard DOKU → Settings → Account → API Keys (boleh kosong dulu). Key dari sandbox.doku.com + `false`; key dari dashboard production + `true`. Jangan dicampur |
@@ -180,6 +213,9 @@ Yang wajib diganti di `nano`:
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USERNAME` / `SMTP_PASSWORD` / `SMTP_FROM` | Akun SMTP untuk email "Lupa kata sandi" (boleh kosong dulu: halaman itu mengarahkan pembeli ke WhatsApp). Port `587` (STARTTLS) atau `465`. `SMTP_FROM` cukup alamatnya, mis. `noreply@tokoanda.com` |
 
 Aturan file: tanpa `$`, spasi, atau tanda kutip di nilai, dan komentar di baris sendiri.
+
+Tiga nilai `NEXT_PUBLIC_*` ditanam ke website saat build. Setelah mengubahnya, jalankan
+`deploy/update.sh`; `deploy/compose.sh up -d` saja tidak cukup.
 
 > `deploy/.env.prod` dan `deploy/backups/` tidak ikut git. **Jangan jalankan
 > `git clean -x`** di VPS, karena perintah itu menghapus keduanya.
@@ -190,13 +226,17 @@ Aturan file: tanpa `$`, spasi, atau tanda kutip di nilai, dan komentar di baris 
 deploy/update.sh
 ```
 
-Build pertama ±2–5 menit. Di akhir, `ps` harus menunjukkan `api`, `db`, `redis`
-**healthy** dan `caddy` **Up**. Lalu:
+Build pertama ±3–8 menit (api dan website). Di akhir, `ps` harus menunjukkan `api`, `db`,
+`redis`, `web` **healthy** dan `caddy` **Up**. Lalu:
 
 ```bash
 curl https://api.tokoanda.com/readyz
 # {"status":"ok","checks":{"database":"ok","redis":"ok"}}
+curl -sI https://www.tokoanda.com | head -3
+# HTTP/2 301, location: https://tokoanda.com/
 ```
+
+Buka `https://tokoanda.com` di browser. Katalog masih kosong sampai langkah 6.
 
 Swagger `/docs` sengaja mati di production (404).
 
@@ -229,8 +269,8 @@ Output `owner: dibuat`. Login staf di `POST https://api.tokoanda.com/api/v1/auth
 
 | Layanan | Yang diisi |
 |---|---|
-| Frontend | Base URL API `https://api.tokoanda.com/api/v1`. Domain frontend harus ada di `CORS_ALLOWED_ORIGINS`, persis termasuk `https://` dan `www` |
-| Google Cloud Console → Credentials → OAuth client | *Authorized redirect URIs* = nilai `GOOGLE_REDIRECT_URL`, persis |
+| Website | Sudah jalan di VPS ini (service web), dengan nilai `NEXT_PUBLIC_*` dari `deploy/.env.prod`. Domain website harus ada di `CORS_ALLOWED_ORIGINS`, persis termasuk `https://` dan `www` |
+| Google Cloud Console → Credentials → OAuth client | *Authorized redirect URIs* = nilai `GOOGLE_REDIRECT_URL`, persis. Tombol "Lanjut dengan Google" di website baru muncul setelah ketiga `GOOGLE_*` dan `FRONTEND_URL` terisi lalu `deploy/compose.sh up -d`, tanpa build ulang |
 | Dashboard DOKU → Settings → Payment Settings | *Notification URL* = `https://api.tokoanda.com/api/v1/webhooks/doku` untuk setiap channel yang aktif (VA, QRIS, e-wallet, kartu), atau satu Webhook untuk semua channel. Path harus persis, karena ikut dihitung di signature. Sandbox dan production punya pengaturan masing-masing |
 | Dashboard DOKU → Settings → Checkout | *Expired Notification* ON dengan URL yang sama; *Order Cancellation* ON (supaya VA/QRIS bisa dibatalkan saat order batal/kedaluwarsa); metode bayar yang tampil di halaman Checkout |
 | Penyedia SMTP | Verifikasi domain pengirim (catatan SPF dan DKIM di DNS) sesuai petunjuk penyedia, supaya email kata sandi tidak masuk spam. Uji dengan meminta tautan di halaman lupa kata sandi untuk akun pembeli sendiri |
@@ -244,21 +284,29 @@ deploy/compose.sh up -d     # container yang env-nya berubah dibuat ulang
 ## 8. Update ke versi baru
 
 ```bash
-cd ~/Station-parfume-backend
-git pull
+cd ~/Station-parfume-frontend && git pull
+cd ~/Station-parfume-backend && git pull
 deploy/update.sh
 curl -fsS https://api.tokoanda.com/readyz
 ```
 
+Tarik kedua repo setiap update, walau hanya satu yang berubah: build selalu memakai isi
+kedua folder saat itu.
+
 `update.sh` menjalankan langkah berikut berurutan:
 1. Backup database.
-2. Build image baru.
+2. Build image baru (api dan web).
 3. Migrasi database dengan image baru.
 4. Mengganti container api.
+5. Setelah api sehat, mengganti container web.
 
-**Kalau langkah 1–3 gagal, api yang sedang jalan tidak disentuh** (terbukti dengan migrasi
-rusak saat uji). Saat api diganti, situs tidak bisa diakses beberapa detik (Caddy menjawab
-502), karena hanya ada satu container api.
+**Kalau langkah 1–3 gagal, api dan web yang sedang jalan tidak disentuh** (terbukti dengan
+migrasi rusak dan dengan build website yang gagal saat uji). Saat api atau web diganti,
+bagian itu tidak bisa diakses beberapa detik (Caddy menjawab 502), karena masing-masing
+hanya satu container.
+
+`deploy/Caddyfile` berubah? Jalankan `deploy/compose.sh restart caddy`, karena Caddy
+membaca file itu hanya saat start.
 
 > Jangan update dengan `deploy/compose.sh up -d --build`. Compose membuat ulang api
 > **sebelum** menunggu migrasi, jadi kalau migrasi gagal api ikut mati (terbukti saat uji).
@@ -286,7 +334,10 @@ deploy/update.sh
     menghapus data);
   - atau pulihkan backup yang otomatis dibuat `update.sh` sebelum update (bagian 10).
     Data sejak update hilang.
-- Kembali ke versi terbaru: `git checkout master && git pull && deploy/update.sh`.
+- Website ke versi sebelumnya: `cd ~/Station-parfume-frontend && git checkout <commit>`,
+  lalu `deploy/update.sh` dari repo backend.
+- Kembali ke versi terbaru: `git checkout main && git pull` di repo frontend, lalu
+  `git checkout master && git pull && deploy/update.sh` di repo backend.
 
 ## 10. Backup & restore
 
@@ -338,14 +389,14 @@ ditangani manual.
 
 ## 11. Log & pemantauan
 
-- **Log:** `deploy/compose.sh logs -f --tail 100 api`, atau `--since 1h`.
+- **Log:** `deploy/compose.sh logs -f --tail 100 api` (website: `web`), atau `--since 1h`.
   - Setiap container dibatasi 5 × 10 MB, jadi disk tidak penuh.
   - Log request berisi method, path (tanpa query string), status, durasi, IP pembeli, dan
     request ID.
   - Kalau frontend menampilkan header `X-Request-ID` saat error, lacak dengan
     `deploy/compose.sh logs api | grep <request-id>`.
   - Access log Caddy sengaja mati, karena URL bisa berisi kode login Google.
-- **Uptime:** daftarkan `https://api.tokoanda.com/readyz` di UptimeRobot atau Better Stack
+- **Uptime:** daftarkan `https://api.tokoanda.com/readyz` dan `https://tokoanda.com` di UptimeRobot atau Better Stack
   (paket gratis), cek tiap 5 menit, dengan notifikasi email/Telegram.
   - `503`: database atau redis bermasalah (isi JSON menunjukkan yang mana).
   - Tidak bisa diakses: server atau Caddy mati.
@@ -357,8 +408,8 @@ ditangani manual.
 | Kapan | Apa |
 |---|---|
 | Harian (otomatis) | Backup cron, `unattended-upgrades` |
-| Setiap update | `git pull && deploy/update.sh`, lalu cek `/readyz` |
-| Bulanan | Patch keamanan image: `deploy/compose.sh pull db redis caddy && deploy/compose.sh up -d`. Latihan restore. Salin backup ke luar VPS. `docker image prune -f` |
+| Setiap update | `git pull` di kedua repo, `deploy/update.sh`, lalu cek `/readyz` dan website |
+| Bulanan | Patch keamanan image: `deploy/compose.sh pull db redis caddy && deploy/compose.sh up -d`, lalu `docker pull node:24-alpine && deploy/update.sh` untuk website. Latihan restore. Salin backup ke luar VPS. `docker image prune -f` |
 
 **Ganti secret:**
 - **JWT:** ubah `JWT_SECRET`/`JWT_REFRESH_SECRET` lalu `deploy/compose.sh up -d`. Semua
@@ -373,7 +424,7 @@ ditangani manual.
 - naikkan versi mayor Postgres (17 → 18) dengan mengganti tag image. Data harus
   dipindah dengan dump/restore;
 - `down -v`;
-- tambahkan `ports:` ke db/redis/api;
+- tambahkan `ports:` ke db/redis/api/web;
 - commit `deploy/.env.prod`.
 
 ## 13. Masalah umum
@@ -388,7 +439,13 @@ ditangani manual.
 | Webhook DOKU menjawab 401 | Client ID/Secret Key beda dengan dashboard yang mengirim (sandbox vs production), atau Notification URL di dashboard tidak sama persis dengan path `/api/v1/webhooks/doku` |
 | Email "Lupa kata sandi" tidak sampai | Cari `PERINGATAN email` (pengaturan) dan `lupa kata sandi:` (gagal kirim) di log api. Halaman tetap menjawab "terkirim", supaya tidak membocorkan email mana yang terdaftar |
 | `api` unhealthy | `curl https://api.tokoanda.com/readyz` menunjukkan database/redis mana yang mati |
-| Banyak pembeli kena 429 bersamaan | Semua terlihat ber-IP sama. Cek `TRUSTED_PROXIES=172.30.10.0/24` dan tidak ada record AAAA |
+| Banyak pembeli kena 429 bersamaan | Semua terlihat ber-IP sama. Cek `TRUSTED_PROXIES=172.30.10.0/24`, tidak ada record AAAA, dan web masih memakai `API_INTERNAL_BASE_URL=http://api:8080/api/v1` (di compose) |
+| Website menjawab 502 | Container web sedang diganti (beberapa detik) atau tidak sehat: `deploy/compose.sh ps web` dan `deploy/compose.sh logs --tail 100 web` |
+| Semua perintah `compose.sh` gagal dengan `isi WEB_DOMAIN di .env.prod` (atau `NEXT_PUBLIC_…`) | `deploy/.env.prod` dibuat sebelum ada website. Salin kunci bagian Domain dan Website dari `deploy/.env.prod.example`, lalu isi |
+| `update.sh` gagal di langkah 2 (build web) | Baca errornya. `npm error network` = koneksi putus saat mengunduh paket: ulangi `deploy/update.sh`. Nilai `NEXT_PUBLIC_*` yang salah ditolak dengan nama variabelnya. VPS macet saat build = RAM kurang, cek swap (`free -h`) |
+| Tombol "Lanjut dengan Google" tidak muncul | Google belum aktif di api: `curl https://api.tokoanda.com/api/v1/auth/google/status` harus berisi `"enabled":true`. Isi ketiga `GOOGLE_*` dan `FRONTEND_URL`, lalu `deploy/compose.sh up -d` |
+| `www.tokoanda.com` tidak terbuka atau sertifikatnya gagal | Record A `www` belum ada atau belum menunjuk ke VPS. `deploy/compose.sh logs caddy` |
+| Foto yang diganti (nama file sama) masih tampil yang lama | Website menyimpan foto yang sudah diperkecil sampai 4 jam. Hapus salinannya: `deploy/compose.sh exec web rm -rf .next/cache/images` |
 
 ## Hasil uji lokal (2026-11-11)
 
@@ -419,3 +476,30 @@ dihapus).
 | `up -d --build` langsung dengan migrasi gagal | api dibuat ulang lalu tidak start (inilah alasan memakai `update.sh`) |
 | Update tanpa perubahan | ±6 detik, api tidak dibuat ulang |
 | `docker stop` api | Graceful shutdown, exit 0 |
+
+## Hasil uji lokal website (2026-12-11)
+
+Stack production lengkap dengan website dijalankan di mesin development dengan nama proyek
+terpisah (`sp-livetest`), port 18080/18443, `WEB_DOMAIN=sp.localhost`,
+`API_DOMAIN=api.sp.localhost` (sertifikat lokal Caddy), env hasil `.env.prod.example`, dan
+tanpa Google. Setelah selesai, semuanya dihapus (`down -v`, image uji dan backup uji
+dihapus).
+
+| Cek | Hasil |
+|---|---|
+| `deploy/update.sh` pertama | Build api + web → migrasi → api sehat → web sehat, ±2 menit di mesin uji. Percobaan pertama berhenti di langkah 2 karena `npm ci` putus koneksi; diulang, berhasil |
+| `next build` di dalam image | Tidak memanggil backend: alamat API tidak terjangkau dari build, build tetap sukses. Tidak ada file `.env` yang ikut ke image |
+| Port terbuka ke host | Hanya Caddy. web tidak punya port host |
+| Halaman lewat Caddy | Beranda (12 produk), halaman produk, `/koleksi`, `/login`, `/daftar`, `sitemap.xml` (106 alamat): 200 lewat HTTP/2 |
+| www dan HTTP | `www.` → 301 ke domain utama (path dan query ikut). HTTP → 308 ke HTTPS |
+| Masuk lewat website (Chrome headless) | Akun pembeli baru masuk dan sampai di `/akun`. Cookie sesi httpOnly dan Secure, tidak ada token yang bisa dibaca script. Browser memanggil api lewat `API_DOMAIN` (keranjang, pesanan), tidak pernah ke `api:8080` |
+| IP pembeli lewat web | Request langsung ke `web:3000` dengan `X-Forwarded-For: 203.0.113.7` tercatat di api sebagai `ip=203.0.113.7`. 10 login gagal dari satu IP → yang ke-11 dijawab 429, IP lain tetap 401 |
+| `X-Forwarded-For` palsu lewat Caddy | Diabaikan, di domain website maupun API: tercatat IP LAN asli (atau `172.30.10.1` dari localhost). IP palsu tidak muncul di log api |
+| Tombol Google | `GOOGLE_*` kosong: tombol tidak ada dan `/auth/google/status` `false`. Diisi nilai uji lalu `compose.sh up -d`: tombol muncul di `/login` dan `/daftar` tanpa build ulang web |
+| Hardening web | User `node`, read-only, `cap_drop ALL`, `no-new-privileges`. Yang bisa ditulis hanya `.next/cache` (volume) dan `/tmp`. Foto diperkecil sharp ke WebP dan disimpan di cache. Tidak ada error tulis, juga setelah staf membersihkan cache katalog |
+| Alamat internal | `api:8080` tidak ada di HTML maupun JavaScript yang dikirim ke browser |
+| Ukuran & memori | Image web 365 MB, api 117 MB. Saat jalan: web ±120 MB, db ±45 MB, api ±35 MB, caddy ±31 MB, redis ±4 MB |
+| `docker stop` web | Berhenti dalam 0,2 detik. Selama mati, website menjawab 502; sehat lagi ±6 detik setelah start |
+| Update tanpa perubahan | ±7 detik, tidak ada container yang dibuat ulang. Karena itu `update.sh` hanya membangun `api web`: dengan `build` semua service, image api dibangun dua kali (juga untuk migrate) dan api ikut dibuat ulang setiap update |
+| Update dengan build web gagal (`NEXT_PUBLIC_SITE_URL` salah) | Berhenti di langkah 2 dengan nama variabelnya. api dan web lama tetap melayani (container sama, 200) |
+| `govulncheck` v1.9.0 di `golang:1.27.5-alpine` | No vulnerabilities found |
