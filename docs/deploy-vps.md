@@ -336,7 +336,7 @@ deploy/update.sh
     Data sejak update hilang.
 - Website ke versi sebelumnya: `cd ~/Station-parfume-frontend && git checkout <commit>`,
   lalu `deploy/update.sh` dari repo backend.
-- Kembali ke versi terbaru: `git checkout main && git pull` di repo frontend, lalu
+- Kembali ke versi terbaru: `git checkout master && git pull` di repo frontend, lalu
   `git checkout master && git pull && deploy/update.sh` di repo backend.
 
 ## 10. Backup & restore
