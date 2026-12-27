@@ -1,6 +1,6 @@
 # Production di satu VPS: Caddy (HTTPS otomatis) → web (Next.js) & api → Postgres + Redis.
 # Panduan lengkap: docs/deploy-vps.md. Env: deploy/.env.prod.
-#   deploy/update.sh               # deploy pertama & setiap update (backup → build → migrasi → api → web)
+#   deploy/update.sh               # deploy pertama & setiap update (backup → tarik image → migrasi → api → web)
 #   deploy/compose.sh ps|logs|...  # perintah docker compose lain
 # Hanya Caddy yang membuka port ke internet; web, api, db, redis hanya di jaringan
 # internal. migrate jalan sekali setiap deploy; api baru start setelah migrasi sukses.
@@ -12,13 +12,10 @@ x-logging: &logging
     max-size: "10m"
     max-file: "5"
 
-# api & migrate: image yang sama (dibangun dari Dockerfile di root repo),
+# api & migrate: image yang sama (dibangun CI dari Dockerfile di root repo, disimpan di GHCR),
 # filesystem read-only, tanpa capability Linux, tidak bisa menaikkan hak akses.
 x-api-image: &api-image
-  image: station-parfume-api:latest
-  build:
-    context: ..
-    dockerfile: Dockerfile
+  image: ${IMAGE_REGISTRY:?isi IMAGE_REGISTRY di .env.prod}/station-parfume-api:${API_TAG:-latest}
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
@@ -89,13 +86,7 @@ services:
     logging: *logging
 
   web:
-    image: station-parfume-web:latest
-    build:
-      context: ${WEB_SOURCE:-../../Station-parfume-frontend}
-      args:
-        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:?isi NEXT_PUBLIC_API_BASE_URL di .env.prod}
-        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:?isi NEXT_PUBLIC_SITE_URL di .env.prod}
-        NEXT_PUBLIC_WHATSAPP_NUMBER: ${NEXT_PUBLIC_WHATSAPP_NUMBER:-}
+    image: ${IMAGE_REGISTRY:?isi IMAGE_REGISTRY di .env.prod}/station-parfume-web:${WEB_TAG:-latest}
     restart: unless-stopped
     environment:
       API_INTERNAL_BASE_URL: http://api:8080/api/v1

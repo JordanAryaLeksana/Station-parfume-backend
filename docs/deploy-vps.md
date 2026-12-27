@@ -1,9 +1,11 @@
 # Deploy ke VPS sendiri
 
 Panduan langkah demi langkah untuk menjalankan backend dan website (frontend) Station
-Parfume di satu VPS dengan Docker Compose dan HTTPS otomatis. Semua perintah di sini sudah
-diuji lokal (lihat [Hasil uji](#hasil-uji-lokal-2026-11-11) dan
-[Hasil uji website](#hasil-uji-lokal-website-2026-12-11)).
+Parfume di satu VPS dengan Docker Compose dan HTTPS otomatis. Image api dan website dibangun
+CI di GitHub dan disimpan di GitHub Container Registry (GHCR); VPS hanya menarik image jadi,
+tanpa build. Semua perintah di sini sudah diuji lokal (lihat
+[Hasil uji](#hasil-uji-lokal-2026-11-11), [Hasil uji website](#hasil-uji-lokal-website-2026-12-11)
+dan [Hasil uji GHCR](#hasil-uji-lokal-ghcr-2026-12-15)).
 
 > **Pembayaran live** baru bisa setelah akun DOKU terverifikasi (production). Sebelum itu
 > server tetap bisa di-deploy dengan key SANDBOX DOKU, atau tanpa key sama sekali
@@ -15,7 +17,7 @@ Semua dijalankan dari folder repo di VPS (`~/Station-parfume-backend`).
 
 | Perintah | Fungsi |
 |---|---|
-| `deploy/update.sh` | Deploy pertama **dan** setiap update: backup → build → migrasi → ganti api → ganti web |
+| `deploy/update.sh` | Deploy pertama **dan** setiap update: backup → tarik image → migrasi → ganti api → ganti web → hapus image lama |
 | `deploy/compose.sh ps` | Status semua container |
 | `deploy/compose.sh logs -f --tail 100 api` | Log api (ganti `api` dengan `web`, `caddy`, `db`, `redis`, `migrate`) |
 | `deploy/compose.sh up -d` | Terapkan perubahan `deploy/.env.prod` |
@@ -31,9 +33,16 @@ Internet ──80/443 (IPv4)──▶ caddy ──WEB_DOMAIN──▶ web:3000 (
                                                               └──▶ redis (Redis 7, password, AOF, volume redis-data)
 www.WEB_DOMAIN: dialihkan Caddy ke WEB_DOMAIN
 migrate: jalan sekali setiap deploy, sebelum api start (image yang sama dengan api)
+
+GitHub master (semua cek CI hijau) ──build──▶ GHCR ──docker pull (update.sh)──▶ VPS
+  repo backend  → ghcr.io/<akun>/station-parfume-api:<7 huruf SHA> dan :latest
+  repo frontend → ghcr.io/<akun>/station-parfume-web:<7 huruf SHA> dan :latest
 ```
 
 - Satu VPS, semua service di Docker Compose (`deploy/docker-compose.prod.yml`).
+- VPS tidak pernah build. Image dibangun job **Publish image** di CI masing-masing repo,
+  hanya dari `master` dan hanya setelah semua cek hijau. VPS cukup punya repo backend
+  (folder `deploy/`); repo frontend tidak perlu ada di VPS.
 - **Hanya Caddy** yang membuka port ke internet. web, api, db, dan redis hanya ada di
   jaringan internal Docker `172.30.10.0/24`.
 - Server website memanggil api langsung lewat jaringan internal (`http://api:8080`) dan
@@ -44,25 +53,67 @@ migrate: jalan sekali setiap deploy, sebelum api start (image yang sama dengan a
 
 | File | Isi |
 |---|---|
-| `deploy/docker-compose.prod.yml` | Definisi service caddy, web, api, migrate, db, redis |
-| `Dockerfile` di repo frontend | Image website. Dibangun service web dari `../Station-parfume-frontend` (atau `WEB_SOURCE`) |
+| `deploy/docker-compose.prod.yml` | Definisi service caddy, web, api, migrate, db, redis. Image api dan web diambil dari `IMAGE_REGISTRY` dengan tag `API_TAG` / `WEB_TAG` |
+| `Dockerfile` (repo ini) | Image api: binary server, migrate, seed + CSV seed |
+| `Dockerfile` di repo frontend | Image website (Next.js standalone) |
+| `.github/workflows/ci.yml` di kedua repo | Cek setiap PR; job **Publish image** di `master` membangun image dan push ke GHCR |
 | `deploy/Caddyfile` | `WEB_DOMAIN` → `web:3000` (www dialihkan ke `WEB_DOMAIN`), `API_DOMAIN` → `api:8080`, HTTPS otomatis, kompresi |
 | `deploy/.env.prod.example` | Contoh env production. Salinannya `deploy/.env.prod` berisi secret (di `.gitignore`) |
 | `deploy/update.sh` | Deploy/update aman |
 | `deploy/compose.sh` | `docker compose` dengan file & env production |
 | `deploy/backup.sh` | `pg_dump` terkompresi ke `deploy/backups/`, disimpan 14 hari |
 
+## 0. Image di GHCR (sekali, di GitHub)
+
+Job **Publish image** di `.github/workflows/ci.yml` kedua repo:
+- jalan di `master` saja (setelah merge, atau tombol *Run workflow* di tab *Actions* → *CI*),
+  tidak pernah di pull request;
+- baru jalan setelah semua job cek hijau;
+- memberi dua tag: 7 huruf pertama SHA commit (untuk rollback) dan `latest` (yang ditarik
+  `update.sh`);
+- masuk ke GHCR dengan `GITHUB_TOKEN` bawaan Actions, tanpa token buatan sendiri.
+
+**1. Variable website (repo frontend).** Alamat API, alamat website dan nomor WhatsApp
+ditanam ke JavaScript saat build, jadi diisi di GitHub, bukan di VPS: repo frontend →
+*Settings* → *Secrets and variables* → *Actions* → tab *Variables* → *New repository
+variable*. Isinya tampil di website, jadi cukup *Variables*, bukan *Secrets*.
+
+| Variable | Isi |
+|---|---|
+| `NEXT_PUBLIC_API_BASE_URL` | `https://api.tokoanda.com/api/v1` |
+| `NEXT_PUBLIC_SITE_URL` | `https://tokoanda.com` (tanpa `/` di akhir; canonical, sitemap, robots.txt, pratinjau tautan) |
+| `NEXT_PUBLIC_WHATSAPP_NUMBER` | Nomor WhatsApp toko, mis. `6281234567890` (tanpa `+` dan spasi). Kosong = tombol WhatsApp di website hilang |
+
+Dua yang pertama wajib: tanpa itu job Publish image berhenti dengan nama variable-nya.
+Karena itu image api bisa dibuat kapan saja, sedangkan image web baru bisa dibuat setelah
+domain ada. Setelah mengubah salah satunya: *Actions* → *CI* → *Run workflow* di repo
+frontend, tunggu hijau, lalu `deploy/update.sh` di VPS.
+
+**2. Jadikan paket public** (sekali, setelah Publish image pertama di tiap repo): profil
+GitHub → tab *Packages* → `station-parfume-api` (lalu `station-parfume-web`) → *Package
+settings* → *Danger Zone* → *Change visibility* → *Public*. Public berarti VPS tidak butuh
+token dan penyimpanannya gratis. Isinya sama dengan repo yang memang public: tanpa `.env`,
+tanpa secret.
+
+**3. Cek dari mesin mana pun, tanpa login** (nama akun huruf kecil semua):
+
+```bash
+docker pull ghcr.io/<akun>/station-parfume-api:latest
+docker pull ghcr.io/<akun>/station-parfume-web:latest
+```
+
 ## 1. Kebutuhan
 
-- **VPS** Ubuntu 24.04 LTS, 2 vCPU, **4 GB RAM**, SSD 40 GB. Lokasi Jakarta atau Singapura
-  supaya dekat dengan pembeli.
-  - Image dibangun di VPS, dan image api serta website dibangun bersamaan. Build website
-    (Next.js) butuh ±1,5 GB RAM dan build Go ±1 GB, di samping container yang sedang
-    jalan. Karena itu 4 GB RAM ditambah swap 2 GB (langkah 2).
+- **VPS** Ubuntu 24.04 LTS, 2 vCPU, **2 GB RAM** (4 GB lebih lega), SSD 25–40 GB, prosesor
+  x86-64 (`uname -m` = `x86_64`). Lokasi Jakarta atau Singapura supaya dekat dengan pembeli.
+  - Saat jalan semua container memakai ±240 MB RAM (lihat hasil uji). Build tidak di VPS,
+    jadi tidak ada cache build yang memakan disk. Swap 2 GB tetap dipasang sebagai cadangan
+    (langkah 2).
+  - Image dibangun runner GitHub untuk `linux/amd64`. VPS ARM (`aarch64`) belum didukung.
 - **Domain website**, mis. `tokoanda.com` (dengan `www.tokoanda.com`), dan **subdomain untuk
   API**, mis. `api.tokoanda.com`, plus akses ke pengaturan DNS-nya.
-- Akses kedua repo GitHub (backend dan frontend) dari VPS: satu deploy key read-only per
-  repo (langkah 4).
+- **Image di GHCR** sudah ada dan public (bagian 0).
+- Akses repo backend dari VPS: satu deploy key read-only (langkah 4).
 
 ## 2. Siapkan VPS (sekali)
 
@@ -124,7 +175,7 @@ docker compose version            # cek terpasang
 Anggota grup `docker` setara root. Jadi hanya user `deploy` yang dimasukkan, dan login
 SSH-nya hanya pakai key.
 
-**Swap 2 GB** (juga di VPS 4 GB, supaya build tidak mati kehabisan memori):
+**Swap 2 GB** (cadangan saat memori penuh sesaat, supaya kernel tidak mematikan container):
 
 ```bash
 sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
@@ -149,20 +200,17 @@ echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
 
 ## 4. Ambil kode & isi env
 
-**Deploy key read-only, satu per repo** (VPS hanya bisa membaca repo, tidak bisa push).
-GitHub menolak satu deploy key dipakai di dua repo, jadi buat dua:
+**Deploy key read-only untuk repo backend** (VPS hanya bisa membaca repo, tidak bisa
+push). Repo frontend tidak perlu di VPS: website datang sebagai image dari GHCR.
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/station_parfume_backend -N '' -C deploy-vps-backend
-ssh-keygen -t ed25519 -f ~/.ssh/station_parfume_frontend -N '' -C deploy-vps-frontend
-cat ~/.ssh/station_parfume_backend.pub ~/.ssh/station_parfume_frontend.pub
+cat ~/.ssh/station_parfume_backend.pub
 ```
 
-1. Tempel isi `station_parfume_backend.pub` di GitHub → repo backend → *Settings* →
-   *Deploy keys* → *Add deploy key*, dan `station_parfume_frontend.pub` dengan cara yang
-   sama di repo frontend. Biarkan *Allow write access* **tidak** dicentang.
-2. Beri tiap key nama host sendiri, lalu clone kedua repo **berdampingan** di home. Service
-   web dibangun dari `../Station-parfume-frontend`, dilihat dari folder repo backend:
+1. Tempel isinya di GitHub → repo backend → *Settings* → *Deploy keys* → *Add deploy key*.
+   Biarkan *Allow write access* **tidak** dicentang.
+2. Beri key itu nama host sendiri, lalu clone repo backend di home:
 
 ```bash
 cat >> ~/.ssh/config <<'EOF'
@@ -170,19 +218,11 @@ Host github-backend
   HostName github.com
   IdentityFile ~/.ssh/station_parfume_backend
   IdentitiesOnly yes
-Host github-frontend
-  HostName github.com
-  IdentityFile ~/.ssh/station_parfume_frontend
-  IdentitiesOnly yes
 EOF
 chmod 600 ~/.ssh/config
 git clone git@github-backend:<akun>/Station-parfume-backend.git ~/Station-parfume-backend
-git clone git@github-frontend:<akun>/Station-parfume-frontend.git ~/Station-parfume-frontend
 cd ~/Station-parfume-backend
 ```
-
-Repo frontend ada di folder lain? Isi `WEB_SOURCE` di `deploy/.env.prod` dengan path
-lengkapnya.
 
 **Isi env production.** Empat secret dibuat acak langsung ke file, tanpa tampil di layar:
 
@@ -203,9 +243,7 @@ Yang wajib diganti di `nano`:
 | `API_DOMAIN` | `api.tokoanda.com` (tanpa `https://`) |
 | `FRONTEND_URL` | `https://tokoanda.com` |
 | `CORS_ALLOWED_ORIGINS` | Semua domain frontend, mis. `https://tokoanda.com,https://www.tokoanda.com` |
-| `NEXT_PUBLIC_API_BASE_URL` | `https://api.tokoanda.com/api/v1` |
-| `NEXT_PUBLIC_SITE_URL` | `https://tokoanda.com` |
-| `NEXT_PUBLIC_WHATSAPP_NUMBER` | Nomor WhatsApp toko, mis. `6281234567890` (tanpa `+` dan spasi). Kosong = tombol WhatsApp di website hilang |
+| `IMAGE_REGISTRY` | `ghcr.io/` + nama akun GitHub pemilik repo, **huruf kecil semua**, mis. `ghcr.io/namaakun` |
 | `GOOGLE_REDIRECT_URL` | `https://api.tokoanda.com/api/v1/auth/google/callback` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Dari Google Cloud Console (boleh kosong dulu) |
 | `DOKU_CLIENT_ID` / `DOKU_SECRET_KEY` / `DOKU_IS_PRODUCTION` | Dari dashboard DOKU → Settings → Account → API Keys (boleh kosong dulu). Key dari sandbox.doku.com + `false`; key dari dashboard production + `true`. Jangan dicampur |
@@ -214,8 +252,9 @@ Yang wajib diganti di `nano`:
 
 Aturan file: tanpa `$`, spasi, atau tanda kutip di nilai, dan komentar di baris sendiri.
 
-Tiga nilai `NEXT_PUBLIC_*` ditanam ke website saat build. Setelah mengubahnya, jalankan
-`deploy/update.sh`; `deploy/compose.sh up -d` saja tidak cukup.
+`API_TAG` dan `WEB_TAG` biarkan `latest` (build terakhir dari `master`); keduanya hanya
+diubah untuk rollback (bagian 9). Alamat API, alamat website dan nomor WhatsApp yang
+tampil di website **tidak** diisi di sini, tetapi di variable GitHub repo frontend (bagian 0).
 
 > `deploy/.env.prod` dan `deploy/backups/` tidak ikut git. **Jangan jalankan
 > `git clean -x`** di VPS, karena perintah itu menghapus keduanya.
@@ -226,8 +265,8 @@ Tiga nilai `NEXT_PUBLIC_*` ditanam ke website saat build. Setelah mengubahnya, j
 deploy/update.sh
 ```
 
-Build pertama ±3–8 menit (api dan website). Di akhir, `ps` harus menunjukkan `api`, `db`,
-`redis`, `web` **healthy** dan `caddy` **Up**. Lalu:
+Tarikan pertama ±1–2 menit (image api, web, Postgres, Redis, Caddy). Di akhir, `ps` harus
+menunjukkan `api`, `db`, `redis`, `web` **healthy** dan `caddy` **Up**. Lalu:
 
 ```bash
 curl https://api.tokoanda.com/readyz
@@ -269,7 +308,7 @@ Output `owner: dibuat`. Login staf di `POST https://api.tokoanda.com/api/v1/auth
 
 | Layanan | Yang diisi |
 |---|---|
-| Website | Sudah jalan di VPS ini (service web), dengan nilai `NEXT_PUBLIC_*` dari `deploy/.env.prod`. Domain website harus ada di `CORS_ALLOWED_ORIGINS`, persis termasuk `https://` dan `www` |
+| Website | Sudah jalan di VPS ini (service web), dengan nilai `NEXT_PUBLIC_*` dari variable GitHub repo frontend (bagian 0). Domain website harus ada di `CORS_ALLOWED_ORIGINS`, persis termasuk `https://` dan `www` |
 | Google Cloud Console → Credentials → OAuth client | *Authorized redirect URIs* = nilai `GOOGLE_REDIRECT_URL`, persis. Tombol "Lanjut dengan Google" di website baru muncul setelah ketiga `GOOGLE_*` dan `FRONTEND_URL` terisi lalu `deploy/compose.sh up -d`, tanpa build ulang |
 | Dashboard DOKU → Settings → Payment Settings | *Notification URL* = `https://api.tokoanda.com/api/v1/webhooks/doku` untuk setiap channel yang aktif (VA, QRIS, e-wallet, kartu), atau satu Webhook untuk semua channel. Path harus persis, karena ikut dihitung di signature. Sandbox dan production punya pengaturan masing-masing |
 | Dashboard DOKU → Settings → Checkout | *Expired Notification* ON dengan URL yang sama; *Order Cancellation* ON (supaya VA/QRIS bisa dibatalkan saat order batal/kedaluwarsa); metode bayar yang tampil di halaman Checkout |
@@ -283,33 +322,38 @@ deploy/compose.sh up -d     # container yang env-nya berubah dibuat ulang
 
 ## 8. Update ke versi baru
 
+1. Merge PR ke `master` di repo yang berubah, lalu tunggu job **Publish image** di tab
+   *Actions* hijau. Kalau kedua repo berubah, tunggu keduanya.
+2. Di VPS:
+
 ```bash
-cd ~/Station-parfume-frontend && git pull
 cd ~/Station-parfume-backend && git pull
 deploy/update.sh
 curl -fsS https://api.tokoanda.com/readyz
 ```
 
-Tarik kedua repo setiap update, walau hanya satu yang berubah: build selalu memakai isi
-kedua folder saat itu.
+`git pull` hanya mengambil perubahan folder `deploy/` dan panduan ini; kode api dan
+website datang lewat image.
 
 `update.sh` menjalankan langkah berikut berurutan:
 1. Backup database.
-2. Build image baru (api dan web).
+2. Menarik image api dan web dari GHCR (tag `API_TAG` / `WEB_TAG`, biasanya `latest`).
 3. Migrasi database dengan image baru.
 4. Mengganti container api.
 5. Setelah api sehat, mengganti container web.
+6. Menghapus image lama yang tidak terpakai (`docker image prune -f`).
 
 **Kalau langkah 1–3 gagal, api dan web yang sedang jalan tidak disentuh** (terbukti dengan
-migrasi rusak dan dengan build website yang gagal saat uji). Saat api atau web diganti,
+migrasi rusak dan dengan tag image yang tidak ada saat uji). Saat api atau web diganti,
 bagian itu tidak bisa diakses beberapa detik (Caddy menjawab 502), karena masing-masing
-hanya satu container.
+hanya satu container. Container yang image-nya tidak berubah tidak dibuat ulang.
 
 `deploy/Caddyfile` berubah? Jalankan `deploy/compose.sh restart caddy`, karena Caddy
 membaca file itu hanya saat start.
 
-> Jangan update dengan `deploy/compose.sh up -d --build`. Compose membuat ulang api
-> **sebelum** menunggu migrasi, jadi kalau migrasi gagal api ikut mati (terbukti saat uji).
+> Jangan update dengan `deploy/compose.sh pull` lalu `deploy/compose.sh up -d`. Compose
+> membuat ulang api **sebelum** menunggu migrasi, jadi kalau migrasi gagal api ikut mati
+> (terbukti saat uji).
 
 **Kalau `update.sh` berhenti di langkah migrasi:**
 - api lama tetap melayani.
@@ -319,25 +363,29 @@ membaca file itu hanya saat start.
 
 ## 9. Rollback (kembali ke versi sebelumnya)
 
-```bash
-git log --oneline -10            # cari commit yang mau dipakai
-git checkout <commit>
-deploy/update.sh
-```
+Setiap versi yang pernah dipublikasikan tetap ada di GHCR dengan tag 7 huruf SHA commit-nya.
+Cari tag versi yang mau dipakai di GitHub: tab *Actions* (run CI yang hijau di `master`,
+7 huruf pertama commit-nya) atau profil → *Packages* → paketnya.
+
+1. Isi tag itu di `deploy/.env.prod`: `API_TAG` untuk api, `WEB_TAG` untuk website.
+2. Jalankan `deploy/update.sh`. Hanya container yang tag-nya berubah yang diganti.
+3. Setelah masalahnya diperbaiki dan versi baru sudah dipublikasikan, kembalikan tag ke
+   `latest` lalu `deploy/update.sh` lagi. Selama tag masih SHA, update berikutnya tidak
+   ikut berpindah.
+4. Image versi SHA itu tetap tersimpan karena masih punya tag. Hapus setelah kembali ke
+   `latest`: `docker image rm ghcr.io/<akun>/station-parfume-api:<SHA>` (atau `-web`).
 
 - **Kode lama tetap jalan dengan database yang sudah dimigrasi lebih baru.** Server mencatat
   `PERINGATAN schema`, dan `migrate up` tidak melakukan apa-apa (terbukti saat uji). Ini
   aman selama migrasi baru hanya *menambah* (tabel/kolom baru).
 - Kalau migrasi baru *menghapus atau mengganti nama* kolom, ada dua pilihan:
-  - batalkan migrasinya **sebelum** checkout memakai image versi baru:
-    `deploy/compose.sh run --rm migrate down -yes` (satu migrasi per perintah; bisa
-    menghapus data);
+  - batalkan migrasinya **sebelum** mengganti `API_TAG`, selagi image versi baru (yang punya
+    file migrasinya) masih dipakai: `deploy/compose.sh run --rm migrate down -yes` (satu
+    migrasi per perintah; bisa menghapus data);
   - atau pulihkan backup yang otomatis dibuat `update.sh` sebelum update (bagian 10).
     Data sejak update hilang.
-- Website ke versi sebelumnya: `cd ~/Station-parfume-frontend && git checkout <commit>`,
-  lalu `deploy/update.sh` dari repo backend.
-- Kembali ke versi terbaru: `git checkout master && git pull` di repo frontend, lalu
-  `git checkout master && git pull && deploy/update.sh` di repo backend.
+- api dan website saling bergantung (website memanggil endpoint api). Mundurkan keduanya ke
+  versi dari waktu yang sama kalau ragu.
 
 ## 10. Backup & restore
 
@@ -400,16 +448,16 @@ ditangani manual.
   (paket gratis), cek tiap 5 menit, dengan notifikasi email/Telegram.
   - `503`: database atau redis bermasalah (isi JSON menunjukkan yang mana).
   - Tidak bisa diakses: server atau Caddy mati.
-- **Disk:** `df -h` dan `docker system df`. Image lama sisa update dibersihkan dengan
-  `docker image prune -f`.
+- **Disk:** `df -h` dan `docker system df`. Image lama sisa update dihapus otomatis oleh
+  `update.sh` (langkah 6).
 
 ## 12. Perawatan rutin
 
 | Kapan | Apa |
 |---|---|
 | Harian (otomatis) | Backup cron, `unattended-upgrades` |
-| Setiap update | `git pull` di kedua repo, `deploy/update.sh`, lalu cek `/readyz` dan website |
-| Bulanan | Patch keamanan image: `deploy/compose.sh pull db redis caddy && deploy/compose.sh up -d`, lalu `docker pull node:24-alpine && deploy/update.sh` untuk website. Latihan restore. Salin backup ke luar VPS. `docker image prune -f` |
+| Setiap update | Tunggu Publish image hijau, lalu di VPS `git pull` repo backend, `deploy/update.sh`, cek `/readyz` dan website |
+| Bulanan | Patch keamanan image: `deploy/compose.sh pull db redis caddy && deploy/compose.sh up -d`. Untuk api dan website: *Actions* → *CI* → *Run workflow* di kedua repo (build ulang dengan image dasar terbaru), tunggu hijau, lalu `deploy/update.sh`. Latihan restore. Salin backup ke luar VPS |
 
 **Ganti secret:**
 - **JWT:** ubah `JWT_SECRET`/`JWT_REFRESH_SECRET` lalu `deploy/compose.sh up -d`. Semua
@@ -441,13 +489,19 @@ ditangani manual.
 | `api` unhealthy | `curl https://api.tokoanda.com/readyz` menunjukkan database/redis mana yang mati |
 | Banyak pembeli kena 429 bersamaan | Semua terlihat ber-IP sama. Cek `TRUSTED_PROXIES=172.30.10.0/24`, tidak ada record AAAA, dan web masih memakai `API_INTERNAL_BASE_URL=http://api:8080/api/v1` (di compose) |
 | Website menjawab 502 | Container web sedang diganti (beberapa detik) atau tidak sehat: `deploy/compose.sh ps web` dan `deploy/compose.sh logs --tail 100 web` |
-| Semua perintah `compose.sh` gagal dengan `isi WEB_DOMAIN di .env.prod` (atau `NEXT_PUBLIC_…`) | `deploy/.env.prod` dibuat sebelum ada website. Salin kunci bagian Domain dan Website dari `deploy/.env.prod.example`, lalu isi |
-| `update.sh` gagal di langkah 2 (build web) | Baca errornya. `npm error network` = koneksi putus saat mengunduh paket: ulangi `deploy/update.sh`. Nilai `NEXT_PUBLIC_*` yang salah ditolak dengan nama variabelnya. VPS macet saat build = RAM kurang, cek swap (`free -h`) |
+| Semua perintah `compose.sh` gagal dengan `isi WEB_DOMAIN di .env.prod` atau `isi IMAGE_REGISTRY di .env.prod` | `deploy/.env.prod` dibuat dari contoh lama. Salin kunci bagian Domain dan Image dari `deploy/.env.prod.example`, lalu isi. Kunci `NEXT_PUBLIC_*` dan `WEB_SOURCE` lama boleh dihapus |
+| `update.sh` gagal di langkah 2 (tarik image): `not found` | Tag belum ada: job Publish image belum selesai atau gagal, atau `API_TAG` / `WEB_TAG` salah ketik. Cek tab *Actions* dan *Packages* |
+| `update.sh` gagal di langkah 2: `denied` atau `unauthorized` | Paket masih private (bagian 0, langkah 2), atau `IMAGE_REGISTRY` tidak huruf kecil semua |
+| Job Publish image gagal: `set the NEXT_PUBLIC_…` | Variable website belum diisi di repo frontend (bagian 0, langkah 1). Isi, lalu *Run workflow* |
+| `exec format error` saat container start | VPS bukan x86-64 (`uname -m`). Image dibangun untuk `linux/amd64` |
 | Tombol "Lanjut dengan Google" tidak muncul | Google belum aktif di api: `curl https://api.tokoanda.com/api/v1/auth/google/status` harus berisi `"enabled":true`. Isi ketiga `GOOGLE_*` dan `FRONTEND_URL`, lalu `deploy/compose.sh up -d` |
 | `www.tokoanda.com` tidak terbuka atau sertifikatnya gagal | Record A `www` belum ada atau belum menunjuk ke VPS. `deploy/compose.sh logs caddy` |
 | Foto yang diganti (nama file sama) masih tampil yang lama | Website menyimpan foto yang sudah diperkecil sampai 4 jam. Hapus salinannya: `deploy/compose.sh exec web rm -rf .next/cache/images` |
 
 ## Hasil uji lokal (2026-11-11)
+
+Saat uji ini image masih dibangun di VPS. Sejak 2026-12-15 image ditarik dari GHCR (lihat
+[Hasil uji GHCR](#hasil-uji-lokal-ghcr-2026-12-15)); hasil lain di bawah tetap berlaku.
 
 Stack production dijalankan di mesin development dengan nama proyek terpisah
 (`sp-prodtest`), port 18080/18443, `API_DOMAIN=localhost` (sertifikat lokal Caddy), dan
@@ -479,6 +533,9 @@ dihapus).
 
 ## Hasil uji lokal website (2026-12-11)
 
+Saat uji ini image masih dibangun di VPS (`build api web`), jadi baris tentang build dan
+"Update dengan build web gagal" menggambarkan alur lama. Hasil lain tetap berlaku.
+
 Stack production lengkap dengan website dijalankan di mesin development dengan nama proyek
 terpisah (`sp-livetest`), port 18080/18443, `WEB_DOMAIN=sp.localhost`,
 `API_DOMAIN=api.sp.localhost` (sertifikat lokal Caddy), env hasil `.env.prod.example`, dan
@@ -503,3 +560,23 @@ dihapus).
 | Update tanpa perubahan | ±7 detik, tidak ada container yang dibuat ulang. Karena itu `update.sh` hanya membangun `api web`: dengan `build` semua service, image api dibangun dua kali (juga untuk migrate) dan api ikut dibuat ulang setiap update |
 | Update dengan build web gagal (`NEXT_PUBLIC_SITE_URL` salah) | Berhenti di langkah 2 dengan nama variabelnya. api dan web lama tetap melayani (container sama, 200) |
 | `govulncheck` v1.9.0 di `golang:1.27.5-alpine` | No vulnerabilities found |
+
+## Hasil uji lokal GHCR (2026-12-15)
+
+Alur "VPS hanya menarik image" diuji di mesin development dengan registry sementara
+(`registry:2` di `127.0.0.1:55000`) sebagai pengganti GHCR, `IMAGE_REGISTRY=localhost:55000/sp`,
+nama proyek terpisah (`sp-ghcrtest`), port 18080/18443. Image api dan web dibangun dari
+`Dockerfile` kedua repo, di-push ke registry itu, lalu dihapus dari mesin uji supaya hanya
+bisa didapat lewat `pull`. Setelah selesai, semuanya dihapus (`down -v`, registry, image uji).
+
+| Cek | Hasil |
+|---|---|
+| `deploy/update.sh` pertama | Tarik api + web → migrasi → api sehat → web sehat, ±27 detik. `/readyz` ok, beranda 200, `/admin` tanpa sesi 307, seed katalog jalan dari image yang ditarik |
+| Update ke versi api baru (tag SHA baru + `latest`) | ±11 detik. Backup dibuat, hanya api (dan migrate) yang dibuat ulang, web tidak |
+| Image lama setelah `latest` pindah (uji terpisah, Docker 29.8 dengan image store containerd seperti instalasi baru) | Image lama jadi `<none>`, lalu `docker image prune -f` menghapusnya dan ruang lapisan miliknya sendiri kembali. Image yang masih punya tag lain (mis. tag SHA sisa rollback) tidak ikut terhapus |
+| Rollback `API_TAG=<SHA lama>` | ±11 detik. api kembali ke image versi lama, `/readyz` 200 |
+| Tag yang tidak ada | Berhenti di langkah 2 (`not found`), exit 1. Container api tetap yang lama, `/readyz` 200 |
+| Skrip job Publish image (bash) | Nama image jadi huruf kecil, tag 7 huruf SHA + `latest`, nilai `NEXT_PUBLIC_*` masuk sebagai build arg dari env, label `org.opencontainers.image.source` terpasang. Variable kosong → berhenti dengan nama variable-nya |
+
+Belum diuji di sini: push sungguhan dari GitHub Actions ke GHCR dan visibilitas paket. Itu
+terjadi pada merge pertama ke `master` (bagian 0).
