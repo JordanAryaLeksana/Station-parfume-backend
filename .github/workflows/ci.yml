@@ -4,12 +4,15 @@
 #                 setiap response divalidasi terhadap api/openapi.yaml)
 #   vuln        → govulncheck (gagal kalau ada celah yang dipanggil kode)
 #   docker      → build image production + pastikan tidak ada .env/.git/source di dalamnya
+#   publish     → hanya di master, setelah semua job di atas hijau: push image ke GHCR
+#                 (tag 7 huruf SHA commit + latest). Run workflow = build ulang manual.
 name: CI
 
 on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -84,3 +87,24 @@ jobs:
             exit 1
           fi
           echo "$files" | grep -E '^app/'
+
+  publish:
+    name: Publish image
+    if: github.ref == 'refs/heads/master' && github.event_name != 'pull_request'
+    needs: [check, integration, vuln, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build dan push ke GHCR
+        env:
+          IMAGE: ghcr.io/${{ github.repository_owner }}/station-parfume-api
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          IMAGE="${IMAGE,,}"
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --label "org.opencontainers.image.source=$SOURCE" -t "$IMAGE:${GITHUB_SHA::7}" -t "$IMAGE:latest" .
+          docker push --all-tags "$IMAGE"
