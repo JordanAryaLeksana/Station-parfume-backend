@@ -221,5 +221,5 @@ func TestPaymentsAndRoles(t *testing.T) {
 	check(t, "GET /orders/SP… → pesanan yang sama", r.Status == 200 && uint(num(r.Data()["id"])) == o1, r.Status)
 	check(t, "nomor pesanan huruf kecil juga dikenali", call(t, "GET", "/api/v1/orders/"+strings.ToLower(orderNo), buyer, nil).Status == 200)
 	check(t, "nomor pesanan milik orang lain → 404", call(t, "GET", "/api/v1/orders/"+orderNo, admin, nil).Status == 404)
-	check(t, "nomor pesanan tidak ada → 404", call(t, "GET", "/api/v1/orders/SP000000NOTEXIST", buyer, nil).Status == 404)
+	check(t, "nomor pesanan tidak ada → 404", call(t, "GET", "/api/v1/orders/WEB000000NOTEXIST", buyer, nil).Status == 404)
 }

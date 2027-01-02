@@ -12,14 +12,14 @@ import (
 )
 
 func TestInvoiceNumber(t *testing.T) {
-	// Nomor pesanan asli: "SP" + yymmdd + 8 karakter acak.
-	inv := invoiceNumber("SP261116A1B2C3D4", 1)
-	if inv != "SP261116A1B2C3D4P01" {
+	// Nomor pesanan asli: "WEB" + yymmdd + 8 karakter acak.
+	inv := invoiceNumber("WEB261116A1B2C3D4", 1)
+	if inv != "WEB261116A1B2C3D4P01" {
 		t.Fatalf("invoice = %q", inv)
 	}
 	// Batas DOKU: maks 30 karakter kalau kartu kredit aktif, tanpa simbol untuk KKI.
-	if !regexp.MustCompile(`^[A-Za-z0-9]{1,30}$`).MatchString(invoiceNumber("SP261116A1B2C3D4", 123)) {
-		t.Fatalf("invoice percobaan ke-123 tidak aman: %q", invoiceNumber("SP261116A1B2C3D4", 123))
+	if !regexp.MustCompile(`^[A-Za-z0-9]{1,30}$`).MatchString(invoiceNumber("WEB261116A1B2C3D4", 123)) {
+		t.Fatalf("invoice percobaan ke-123 tidak aman: %q", invoiceNumber("WEB261116A1B2C3D4", 123))
 	}
 }
 
@@ -27,14 +27,14 @@ func TestBuildCheckoutRequest(t *testing.T) {
 	Configure(nil, Settings{SuccessURL: "https://shop.test/bayar/sukses?x=1"})
 	now := time.Date(2026, 11, 16, 3, 26, 30, 0, time.UTC)
 	exp := now.Add(90 * time.Minute)
-	order := &repository.Order{OrderNo: "SP261116A1B2C3D4", Total: 190000}
-	pay := &repository.Payment{ReferenceID: "SP261116A1B2C3D4P01", Amount: 190000, ExpiresAt: &exp}
+	order := &repository.Order{OrderNo: "WEB261116A1B2C3D4", Total: 190000}
+	pay := &repository.Payment{ReferenceID: "WEB261116A1B2C3D4P01", Amount: 190000, ExpiresAt: &exp}
 	vn := "Lavender, 30 ml, Murni"
 	items := []repository.OrderItem{{ProductName: "Parfum A", VariantName: &vn, VariantCode: "parfum-a-lavender-30-murni", UnitPrice: 95000, Quantity: 2, Subtotal: 190000}}
 	cust := &doku.Customer{Name: "Budi", Email: "budi@test.local"}
 	req := buildCheckoutRequest(order, pay, items, cust, now)
 	o := req.Order
-	if o.InvoiceNumber != "SP261116A1B2C3D4P01" || o.Amount != 190000 || o.Currency != "IDR" || !o.AutoRedirect || req.Customer != cust {
+	if o.InvoiceNumber != "WEB261116A1B2C3D4P01" || o.Amount != 190000 || o.Currency != "IDR" || !o.AutoRedirect || req.Customer != cust {
 		t.Fatalf("field wajib salah: %+v", req)
 	}
 	if len(o.LineItems) != 1 || o.LineItems[0].Name != "Parfum A - Lavender, 30 ml, Murni" || o.LineItems[0].Price != 95000 ||
@@ -47,7 +47,7 @@ func TestBuildCheckoutRequest(t *testing.T) {
 	}
 	for _, cb := range []string{o.CallbackURL, o.CallbackURLResult} {
 		u, _ := url.Parse(cb)
-		if u.Query().Get("order") != "SP261116A1B2C3D4" || u.Query().Get("x") != "1" || u.Scheme != "https" {
+		if u.Query().Get("order") != "WEB261116A1B2C3D4" || u.Query().Get("x") != "1" || u.Scheme != "https" {
 			t.Fatalf("callback url salah: %s", cb)
 		}
 	}

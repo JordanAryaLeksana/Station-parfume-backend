@@ -197,7 +197,7 @@ func snapshotItem(v *repository.Variant, qty int) repository.OrderItem {
 }
 
 // FindOrderForUser mencari pesanan milik user lewat ID angka atau nomor
-// pesanan ("SP261111A1B2C3D4", tidak peka huruf besar/kecil). Halaman sukses
+// pesanan ("WEB270102A1B2C3D4", tidak peka huruf besar/kecil). Halaman sukses
 // pembayaran (callback_url DOKU) membawa ?order=<nomor pesanan>.
 func FindOrderForUser(ref string, userID uint) (*repository.Order, error) {
 	return findOrder(config.DB, ref, &userID)
@@ -569,10 +569,10 @@ func orderQuery(db *gorm.DB) *gorm.DB {
 		Preload("Payments", func(db *gorm.DB) *gorm.DB { return db.Order("id") })
 }
 
-// newOrderNo: "SP" + yymmdd + 8 karakter acak, mis. SP261106A1B2C3D4.
+// newOrderNo: "WEB" + yymmdd + 8 karakter acak, mis. WEB270102A1B2C3D4.
 func newOrderNo() string {
 	r := strings.ToUpper(strings.ReplaceAll(uuid.NewString(), "-", ""))[:8]
-	return "SP" + time.Now().Format("060102") + r
+	return "WEB" + time.Now().Format("060102") + r
 }
 
 func optionalString(s string) *string {

@@ -244,7 +244,7 @@ func PayOrder(ctx context.Context, userID, orderID uint) (*models.PaymentRespons
 }
 
 // invoiceNumber: invoice DOKU = nomor pesanan + "P" + nomor percobaan 2 digit, mis.
-// SP261116A1B2C3D4P01. Alfanumerik dan ≤30 karakter (batas kalau kartu kredit aktif;
+// WEB261116A1B2C3D4P01. Alfanumerik dan ≤30 karakter (batas kalau kartu kredit aktif;
 // KKI tidak menerima simbol), dan mudah dicocokkan pemilik di dashboard DOKU.
 func invoiceNumber(orderNo string, attempt int64) string {
 	return fmt.Sprintf("%sP%02d", orderNo, attempt)

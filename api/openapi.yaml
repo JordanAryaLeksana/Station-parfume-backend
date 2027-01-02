@@ -268,7 +268,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: ID angka atau nomor pesanan (mis. `SP261111A1B2C3D4`)
+        description: ID angka atau nomor pesanan (mis. `WEB261111A1B2C3D4`)
         schema:
           type: string
       responses:
@@ -1737,7 +1737,7 @@ paths:
       - name: id
         in: path
         required: true
-        description: ID angka atau nomor pesanan (mis. `SP261111A1B2C3D4`)
+        description: ID angka atau nomor pesanan (mis. `WEB261111A1B2C3D4`)
         schema:
           type: string
       responses:
@@ -2956,7 +2956,7 @@ components:
         label:
           type: string
           maxLength: 100
-          example: Pakai foto
+          example: Label dengan foto
         existing_label:
           type: string
           maxLength: 100
@@ -3256,7 +3256,7 @@ components:
           format: int64
         order_no:
           type: string
-          example: SP261111A1B2C3D4
+          example: WEB261111A1B2C3D4
         user_id:
           type: integer
           format: int64
@@ -3551,7 +3551,7 @@ components:
           format: int64
         order_no:
           type: string
-          example: SP261111A1B2C3D4
+          example: WEB261111A1B2C3D4
         user_id:
           type: integer
           format: int64
@@ -3807,7 +3807,7 @@ components:
           description: midtrans & xendit hanya untuk data lama (gateway sebelum DOKU, 2026-11)
         reference_id:
           type: string
-          description: invoice di DOKU (nomor pesanan + P + nomor percobaan, mis. SP261116A1B2C3D4P01); data lama berupa UUID
+          description: invoice di DOKU (nomor pesanan + P + nomor percobaan, mis. WEB261116A1B2C3D4P01); data lama berupa UUID
         checkout_url:
           type: string
         payment_method:
@@ -3868,7 +3868,7 @@ components:
           - doku
         reference_id:
           type: string
-          description: invoice di DOKU (nomor pesanan + P + nomor percobaan, mis. SP261116A1B2C3D4P01)
+          description: invoice di DOKU (nomor pesanan + P + nomor percobaan, mis. WEB261116A1B2C3D4P01)
         status:
           type: string
           enum:

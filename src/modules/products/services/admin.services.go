@@ -804,7 +804,7 @@ func ensureAllVariants(tx *gorm.DB, productID uint) (int, error) {
 	return total, nil
 }
 
-// AdminAddGeneralVariant menambah pilihan ke produk umum ("Pakai foto").
+// AdminAddGeneralVariant menambah pilihan ke produk umum ("Label dengan foto").
 func AdminAddGeneralVariant(userID, productID uint, in *GeneralVariantInput) (*AdminProduct, error) {
 	if err := validate.Struct(in); err != nil {
 		return nil, validationErr(err)
