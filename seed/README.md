@@ -207,7 +207,7 @@ Kasturi Kijang,Kasturi Kijang,kasturi-kasturi-kijang,50,campur,,,tidak
 |---|---|
 | `product_code` | kode produk, huruf kecil + `-` |
 | `product_name`, `category` | nama & kategori. Nama dilewati untuk produk yang namanya sudah diubah dari halaman admin |
-| `label` | nama pilihan ("Pakai foto", "Lemon"); kosong kalau tidak ada pilihan. Nama yang diberi dari halaman admin tidak ditimpa |
+| `label` | nama pilihan ("Label dengan foto", "Lemon"); kosong kalau tidak ada pilihan. Nama yang diberi dari halaman admin tidak ditimpa |
 | `harga` | hanya mengisi pilihan yang belum punya harga (pilihan itu langsung aktif); harga yang sudah ada diubah dari halaman admin |
 | `stok`, `aktif` | kosong = tidak diubah |
 | `weight_gram` | berat kirim |
